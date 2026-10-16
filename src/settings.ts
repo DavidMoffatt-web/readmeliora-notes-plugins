@@ -15,6 +15,8 @@ export interface ReadMelioraSettings {
 	deletedHighlights: DeletedHighlights;
 	/** Where the last sync stopped, from the server; empty before the first sync. */
 	cursor: string;
+	/** When the last sync finished (ISO time); empty before the first sync. */
+	lastSyncAt: string;
 }
 
 export const DEFAULT_SETTINGS: ReadMelioraSettings = {
@@ -24,7 +26,8 @@ export const DEFAULT_SETTINGS: ReadMelioraSettings = {
 	folder: 'ReadMeliora',
 	syncMinutes: 30,
 	deletedHighlights: 'remove',
-	cursor: ''
+	cursor: '',
+	lastSyncAt: ''
 };
 
 export const SYNC_INTERVALS: [number, string][] = [

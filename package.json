@@ -1,6 +1,6 @@
 {
 	"name": "readmeliora-obsidian-plugin",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Sync your ReadMeliora highlights into an Obsidian vault.",
 	"private": true,
 	"type": "module",
