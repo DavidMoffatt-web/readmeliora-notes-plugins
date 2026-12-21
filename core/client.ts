@@ -31,10 +31,14 @@ export class ApiError extends Error {
 	}
 }
 
+const header = (response: HttpResponse, wanted: string): string =>
+	Object.entries(response.headers).find(([name]) => name.toLowerCase() === wanted)?.[1] ?? '';
+
 export function createClient(http: Http, server: string, key = '') {
-	async function call(path: string, init: { method?: HttpRequest['method']; body?: unknown } = {}): Promise<HttpResponse> {
+	async function call(path: string, init: { method?: HttpRequest['method']; body?: unknown; etag?: string } = {}): Promise<HttpResponse> {
 		const headers: Record<string, string> = { accept: 'application/json' };
 		if (key) headers.authorization = `Bearer ${key}`;
+		if (init.etag) headers['if-none-match'] = init.etag;
 		if (init.body !== undefined) headers['content-type'] = 'application/json';
 		let response: HttpResponse;
 		try {
@@ -59,7 +63,7 @@ export function createClient(http: Http, server: string, key = '') {
 
 	function serverPath(path: string): string {
 		const safe = apiPath(path);
-		if (!safe) throw new ApiError('That address is not on ReadMeliora.', 0);
+		if (!safe) throw new ApiError('That address is not on ReadMeliora.', 400);
 		return safe;
 	}
 
@@ -78,13 +82,23 @@ export function createClient(http: Http, server: string, key = '') {
 		async labels(): Promise<Label[]> {
 			return parseLabels((await call('/api/labels')).json);
 		},
-		async itemText(path: string): Promise<ItemText> {
-			return parseItemText((await call(serverPath(path))).json);
+		/** Null when the text still matches `etag`; that answer uses none of the daily allowance. */
+		async itemText(path: string, etag = ''): Promise<{ text: ItemText; etag: string } | null> {
+			const safe = serverPath(path);
+			let response: HttpResponse;
+			try {
+				response = await call(safe, { etag });
+			} catch (cause) {
+				// A browser reports a refused If-None-Match header as a failed connection, so ask plainly.
+				if (!etag || !(cause instanceof ApiError && cause.status === 0)) throw cause;
+				response = await call(safe);
+			}
+			if (response.status === 304) return null;
+			return { text: parseItemText(response.json), etag: header(response, 'etag') };
 		},
 		async download(path: string): Promise<{ bytes: ArrayBuffer; type: string }> {
 			const response = await call(serverPath(path));
-			const type = Object.entries(response.headers).find(([name]) => name.toLowerCase() === 'content-type')?.[1] ?? '';
-			return { bytes: response.arrayBuffer, type };
+			return { bytes: response.arrayBuffer, type: header(response, 'content-type') };
 		}
 	};
 }

@@ -1,13 +1,15 @@
 import '@logseq/libs';
 import { ApiError, createClient } from '../../core/client.ts';
+import { deletePages, pageList, pageQuery, resetConfirmed, type ResetAsked, type ResetPage } from '../../core/logseq.ts';
 import { ID_PROPERTY, TEXT_ID_PROPERTY } from '../../core/markdown.ts';
 import { record } from '../../core/parse.ts';
-import { dailyLine, summary } from '../../core/summary.ts';
-import { runSync } from '../../core/sync.ts';
-import { GraphWriter, currentGraph, findPages } from './graph-writer.ts';
+import { waitFor } from '../../core/ready.ts';
+import { dailyLine, failureLine, summary } from '../../core/summary.ts';
+import { StopSync, runSync } from '../../core/sync.ts';
+import { GraphWriter, currentGraph, findPages, pageBlocks } from './graph-writer.ts';
 import { fetchHttp } from './http.ts';
 import { appendToJournal } from './journal.ts';
-import { SCHEMA, graphState, readSettings, saveGraphState } from './settings.ts';
+import { SCHEMA, graphSettings, graphState, readSettings, saveGraphState } from './settings.ts';
 
 /** How long after "Reset" the confirming second run counts. */
 const CONFIRM_MS = 30_000;
@@ -15,7 +17,21 @@ const CONFIRM_MS = 30_000;
 let syncing = false;
 let pairing = false;
 let timer: number | null = null;
-let resetAsked = 0;
+let resetAsked: ResetAsked | null = null;
+/** The graph changed during a sync, so the new one is synced next. */
+let followUp = false;
+/** Resolves once the open graph can be searched for its pages. */
+let settled: Promise<void> = Promise.resolve();
+
+/** Logseq says when it has indexed a graph, but not whether it already has, so the wait is short. */
+const whenIndexed = () => waitFor(() => false, (ready) => logseq.App.onGraphAfterIndexed(() => ready()), 5000);
+
+function finishSyncing(): void {
+	syncing = false;
+	if (!followUp) return;
+	followUp = false;
+	void sync({ quiet: true });
+}
 
 function message(text: string, status: 'success' | 'warning' | 'error' = 'success'): void {
 	void logseq.UI.showMsg(`ReadMeliora: ${text}`, status);
@@ -32,59 +48,68 @@ interface SyncRequest {
 }
 
 async function sync({ quiet, resync = false, only }: SyncRequest): Promise<void> {
-	const graph = await currentGraph();
-	const state = graph ? graphState(graph) : null;
-	if (!graph || !state?.deviceKey) {
-		if (!quiet) message('connect this graph in the plugin settings first.', 'warning');
-		return;
-	}
 	if (syncing) {
 		if (!quiet) message('already syncing.', 'warning');
 		return;
 	}
 	syncing = true;
+	let graph: string | null = null;
 	try {
+		await settled;
+		graph = await currentGraph();
+		const state = graph ? graphState(graph) : null;
+		if (!graph || !state?.deviceKey) {
+			if (!quiet) message('connect this graph in the plugin settings first.', 'warning');
+			return;
+		}
+		const here = graph;
 		if (!quiet) message('syncing…');
-		const settings = readSettings();
-		if (resync && !only) saveGraphState(graph, { cursor: '' });
+		const settings = graphSettings(here);
+		if (resync && !only) saveGraphState(here, { cursor: '', failed: [] });
 		const client = createClient(fetchHttp, settings.server, state.deviceKey);
-		const writer = await GraphWriter.open(settings, graph);
+		const writer = await GraphWriter.open(settings, here);
 		const result = await runSync({
 			client,
 			writer,
 			filter: settings.filter,
 			cursor: state.cursor,
 			pendingText: state.pendingText,
+			texts: state.texts,
+			failed: state.failed,
 			fullText: settings.fullText,
 			refetchText: resync,
 			only,
-			save: async (progress) => saveGraphState(graph, progress)
+			save: async (progress) => saveGraphState(here, progress)
 		});
 		if (writer.renderer.error) message(writer.renderer.error, 'warning');
+		const failures = failureLine(result);
+		if (failures && (!quiet || result.newFailures)) message(failures, 'warning');
 		if (only) {
-			message(result.found ? 'page resynced.' : 'this page has no highlights in ReadMeliora now.');
+			if (!failures) message(result.found ? 'page resynced.' : 'this page has no highlights in ReadMeliora now.');
 			return;
 		}
-		saveGraphState(graph, { lastSyncAt: new Date().toISOString() });
+		saveGraphState(here, { lastSyncAt: new Date().toISOString() });
 		const line = dailyLine(result);
-		if (settings.dailyNote && line) {
+		if (settings.dailyNote && line && (await currentGraph()) === here) {
 			// The pages themselves synced, so a journal problem is only logged.
 			await appendToJournal(line).catch((cause) => console.error('ReadMeliora: could not write the journal', cause));
 		}
 		if (!quiet || result.created) message(summary(result));
 	} catch (cause) {
-		if (cause instanceof ApiError && cause.status === 401) {
+		if (graph && cause instanceof ApiError && cause.status === 401) {
 			// Revoked under Settings › Devices. The pages stay; pairing again picks them back up.
-			saveGraphState(graph, { deviceKey: '', deviceName: '', cursor: '', pendingText: [] });
+			saveGraphState(graph, forgotten());
 			message('this graph was disconnected. Pair it again in the plugin settings to keep syncing.', 'warning');
 		} else if (!quiet) {
-			message(`sync failed. ${reason(cause)}`.trim(), 'error');
+			message(`sync ${cause instanceof StopSync ? 'stopped' : 'failed'}. ${reason(cause)}`.trim(), 'error');
 		}
 		console.error('ReadMeliora sync failed', cause);
 	} finally {
-		syncing = false;
+		finishSyncing();
 	}
 }
+
+const forgotten = () => ({ deviceKey: '', deviceName: '', server: '', cursor: '', pendingText: [], texts: [], failed: [] });
 
 async function pair(code: string): Promise<void> {
 	const graph = await logseq.App.getCurrentGraph();
@@ -92,9 +117,10 @@ async function pair(code: string): Promise<void> {
 	pairing = true;
 	try {
 		const name = `Logseq: ${graph.name.split('/').pop()}`.slice(0, 60);
-		const { deviceKey, device } = await createClient(fetchHttp, readSettings().server).pair(code, name, 'logseq');
+		const { server } = readSettings();
+		const { deviceKey, device } = await createClient(fetchHttp, server).pair(code, name, 'logseq');
 		// A fresh cursor: the first sync sends every note, and adopts the pages already here by id.
-		saveGraphState(graph.url, { deviceKey, deviceName: device.name, cursor: '', lastSyncAt: '', pendingText: [] });
+		saveGraphState(graph.url, { ...forgotten(), deviceKey, deviceName: device.name, server, lastSyncAt: '' });
 		logseq.updateSettings({ pairingCode: '' });
 		message('paired. Syncing your highlights…');
 		void sync({ quiet: false });
@@ -113,7 +139,7 @@ async function unpair(): Promise<void> {
 		return;
 	}
 	try {
-		await createClient(fetchHttp, readSettings().server, state.deviceKey).unpair();
+		await createClient(fetchHttp, graphSettings(graph).server, state.deviceKey).unpair();
 	} catch (cause) {
 		// Already revoked in ReadMeliora: forget the key anyway.
 		if (!(cause instanceof ApiError && cause.status === 401)) {
@@ -121,7 +147,7 @@ async function unpair(): Promise<void> {
 			return;
 		}
 	}
-	saveGraphState(graph, { deviceKey: '', deviceName: '', cursor: '', pendingText: [] });
+	saveGraphState(graph, forgotten());
 	message('unpaired. Your pages stay in the graph.');
 }
 
@@ -142,32 +168,42 @@ async function resyncPage(): Promise<void> {
 	else await sync({ quiet: false, resync: true, only: key });
 }
 
-/** Deletes every page the plugin made, on the second run. */
+/** The pages that carry the property themselves. */
+async function ownPages(property: string): Promise<ResetPage[]> {
+	const rows = await logseq.DB.datascriptQuery<unknown>(pageQuery(property));
+	return pageList(rows, property).map((page) => ({ ...page, property }));
+}
+
+/** Deletes every page the plugin made, on the second run in the same graph. */
 async function reset(): Promise<void> {
 	const graph = await currentGraph();
 	if (!graph || syncing) {
 		message('wait for the sync to finish.', 'warning');
 		return;
 	}
-	const pages = [...(await findPages(ID_PROPERTY)).values(), ...(await findPages(TEXT_ID_PROPERTY)).values()];
-	if (Date.now() - resetAsked > CONFIRM_MS) {
-		resetAsked = Date.now();
-		message(
-			`this deletes ${pages.length} synced pages, with anything you wrote on them. Run "ReadMeliora: Reset" again within 30 seconds to confirm.`,
-			'warning'
-		);
-		return;
-	}
-	resetAsked = 0;
 	syncing = true;
 	try {
-		for (const page of pages) await logseq.Editor.deletePage(page.name);
-		saveGraphState(graph, { cursor: '', lastSyncAt: '', pendingText: [] });
-		message(`deleted ${pages.length} pages. The next sync makes them again; unpair to stop that.`);
+		const pages = [...(await ownPages(ID_PROPERTY)), ...(await ownPages(TEXT_ID_PROPERTY))];
+		if (!resetConfirmed(resetAsked, graph, Date.now(), CONFIRM_MS)) {
+			resetAsked = { graph, at: Date.now() };
+			message(
+				`this deletes ${pages.length} synced pages, with anything you wrote on them. Run "ReadMeliora: Reset" again within 30 seconds to confirm.`,
+				'warning'
+			);
+			return;
+		}
+		resetAsked = null;
+		const deleted = await deletePages(pages, graph, {
+			currentGraph,
+			blocks: pageBlocks,
+			deletePage: (name) => logseq.Editor.deletePage(name)
+		});
+		saveGraphState(graph, { cursor: '', lastSyncAt: '', pendingText: [], texts: [], failed: [] });
+		message(`deleted ${deleted} pages. The next sync makes them again; unpair to stop that.`);
 	} catch (cause) {
 		message(`reset did not finish. ${reason(cause)}`.trim(), 'error');
 	} finally {
-		syncing = false;
+		finishSyncing();
 	}
 }
 
@@ -179,7 +215,7 @@ async function showLabels(): Promise<void> {
 		return;
 	}
 	try {
-		const labels = await createClient(fetchHttp, readSettings().server, key).labels();
+		const labels = await createClient(fetchHttp, graphSettings(graph ?? '').server, key).labels();
 		message(labels.length ? `your labels: ${labels.map((label) => label.name).join(', ')}` : 'you have no labels yet.');
 	} catch (cause) {
 		message(`could not load your labels. ${reason(cause)}`.trim(), 'error');
@@ -227,12 +263,24 @@ async function main(): Promise<void> {
 		if (next.pairingCode !== previous.pairingCode && code.length === 8) void pair(code);
 		if (next.syncMinutes !== previous.syncMinutes) scheduleSync();
 	});
-	logseq.App.onCurrentGraphChanged(() => void sync({ quiet: true }));
+	logseq.App.onCurrentGraphChanged(() => {
+		settled = whenIndexed();
+		if (syncing) followUp = true;
+		else void sync({ quiet: true });
+	});
 	logseq.beforeunload(async () => {
 		if (timer !== null) window.clearInterval(timer);
 	});
 
+	// Templates saved as the default's own text go back to empty, so a later default reaches them.
+	const { templates } = readSettings();
+	const stored = record(logseq.settings);
+	for (const [key, value] of [['nameTemplate', templates.name], ['headerTemplate', templates.header], ['highlightTemplate', templates.highlight]]) {
+		if (stored[key] && !value) logseq.updateSettings({ [key]: '' });
+	}
+
 	scheduleSync();
+	settled = whenIndexed();
 	void sync({ quiet: true });
 }
 

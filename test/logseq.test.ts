@@ -3,7 +3,14 @@ import { test } from 'node:test';
 import {
 	applyPlan,
 	changedCount,
+	deletePages,
 	desiredPage,
+	idValue,
+	ownsPage,
+	pageList,
+	pageQuery,
+	planFullText,
+	resetConfirmed,
 	mergeBlock,
 	pageIndex,
 	pageProperties,
@@ -192,8 +199,129 @@ test('pages are found by id whatever their name', () => {
 	assert.equal(found.get('page:https://x.y/#[[z]]')?.name, 'other');
 	assert.equal(found.size, 2);
 	assert.ok(propertyQueries('readmeliora-id').every((query) => query.includes(':readmeliora-id')));
+	// A property on any other block must not make a page look like ours.
+	assert.match(propertyQueries('readmeliora-id')[1], /\[\?b :block\/pre-block\? true\]/);
+	assert.doesNotMatch(pageQuery('readmeliora-id'), /\?b /);
 });
 
 test('full text is split into paragraphs, code kept whole', () => {
 	assert.deepEqual(textBlocks('# T\n\none\ntwo\n\n```\na\n\nb\n```\n\n- x'), ['# T', 'one\ntwo', '```\na\n\nb\n```', '• x']);
+});
+
+const child = (page: Page, uuid: string, content: string) => page.insert(uuid, content, { sibling: false, before: false });
+
+test('a deleted highlight whose note has the user’s blocks under it is kept and marked', async () => {
+	const page = new Page();
+	await page.sync(of(h('a', { note: 'n' })));
+	const note = page.blocks[0].children[0];
+	await child(page, note.uuid, 'my grandchild');
+	const ops = await page.sync(of());
+	assert.ok(ops.every((op) => op.type !== 'remove'));
+	const kept = page.blocks.at(-1);
+	assert.match(kept?.content ?? '', /readmeliora-deleted:: true/);
+	assert.equal(kept?.children[0].children[0].content, 'my grandchild');
+	assert.deepEqual(await page.sync(of()), []);
+});
+
+test('a cleared note with blocks under it is emptied, not removed', async () => {
+	const page = new Page();
+	await page.sync(of(h('a', { note: 'n' })));
+	const note = page.blocks[0].children[0];
+	await child(page, note.uuid, 'my grandchild');
+	await page.sync(of(h('a')));
+	assert.equal(page.blocks[0].children[0].content, 'readmeliora-note:: a');
+	assert.equal(note.children[0].content, 'my grandchild');
+	assert.deepEqual(await page.sync(of(h('a'))), []);
+	await page.sync(of(h('a', { note: 'back' })));
+	assert.equal(splitBlock(note.content).body, 'back');
+});
+
+test('a header no longer needed is emptied when blocks are under it', async () => {
+	const page = new Page();
+	await page.sync(note({ removed: true, highlights: [h('a')] }));
+	await child(page, page.blocks[0].uuid, 'mine');
+	await page.sync(of(h('a')));
+	assert.equal(page.blocks[0].content, 'readmeliora-header:: true');
+	assert.equal(page.blocks[0].children[0].content, 'mine');
+	assert.deepEqual(await page.sync(of(h('a'))), []);
+});
+
+test('synced text and titles cannot make blocks or properties', () => {
+	const n = note({ title: 'id:: 9', highlights: [h('a', { excerpt: '- one\nkey:: v' })] });
+	const renderer = new Renderer({ header: '{{ title }}', highlight: '{{ text }}\n{{ item.title }}' }, '');
+	const desired = desiredPage(n, SERVER, renderer);
+	assert.equal(desired.header, 'id:\u200b: 9');
+	assert.equal(desired.highlights[0].body, '• one\nkey:\u200b: v\nid:\u200b: 9');
+});
+
+test('the id is the key unchanged, with line breaks escaped', () => {
+	const key = 'title:Two  spaces\nand a line';
+	const stored = pageProperties(note({ key }), SERVER).get('readmeliora-id');
+	assert.equal(stored, 'title:Two  spaces\\nand a line');
+	assert.equal(stored, idValue(key));
+	assert.ok(ownsPage([{ uuid: '1', content: `readmeliora-id:: ${stored}`, children: [] }], 'readmeliora-id', key));
+});
+
+test('a page owns an id only in its first block', () => {
+	const block = (content: string) => ({ uuid: content, content, children: [] });
+	assert.ok(ownsPage([block('readmeliora-id:: item:a')], 'readmeliora-id', 'item:a'));
+	assert.ok(!ownsPage([block('mine'), block('readmeliora-id:: item:a')], 'readmeliora-id', 'item:a'));
+	assert.ok(!ownsPage([], 'readmeliora-id', 'item:a'));
+});
+
+test('reset is confirmed only in the graph it was asked in, and in time', () => {
+	assert.ok(resetConfirmed({ graph: 'g', at: 0 }, 'g', 30_000, 30_000));
+	assert.ok(!resetConfirmed({ graph: 'g', at: 0 }, 'h', 1, 30_000));
+	assert.ok(!resetConfirmed({ graph: 'g', at: 0 }, 'g', 30_001, 30_000));
+	assert.ok(!resetConfirmed(null, 'g', 1, 30_000));
+});
+
+test('reset leaves pages that lost the id, and stops on a graph switch', async () => {
+	const pages = ['one', 'two', 'three'].map((name) => ({ property: 'readmeliora-id', id: name, name }));
+	const deleted: string[] = [];
+	let graph = 'g';
+	const remover = {
+		currentGraph: async () => graph,
+		blocks: async (name: string) => [{ uuid: name, content: name === 'two' ? 'mine now' : `readmeliora-id:: ${name}`, children: [] }],
+		deletePage: async (name: string) => void deleted.push(name)
+	};
+	assert.equal(await deletePages(pages, 'g', remover), 2);
+	assert.deepEqual(deleted, ['one', 'three']);
+	deleted.length = 0;
+	const switching = { ...remover, deletePage: async (name: string) => ((graph = 'h'), void deleted.push(name)) };
+	await assert.rejects(deletePages(pages, 'g', switching), /graph was changed/);
+	assert.deepEqual(deleted, ['one']);
+});
+
+test('every page with an id is listed, even two with the same one', () => {
+	const page = (name: string) => [{ name, properties: { 'readmeliora-id': 'item:a' } }];
+	assert.deepEqual(pageList([page('x'), page('y'), page('x')], 'readmeliora-id').map((p) => p.name), ['x', 'y']);
+});
+
+test('full text is replaced only when nothing was done to it', () => {
+	const paragraphs = ['one', 'two'];
+	const first = planFullText([], paragraphs);
+	assert.deepEqual([first.remove, first.release], [[], []]);
+	const written = (): Block => ({
+		uuid: 'p',
+		content: first.add ?? '',
+		children: paragraphs.map((content) => ({ uuid: content, content, children: [] }))
+	});
+	assert.deepEqual(planFullText([written()], paragraphs), { remove: [], release: [], add: null });
+	const next = planFullText([written()], ['three']);
+	assert.deepEqual(next.remove, ['p']);
+	assert.ok(next.add);
+
+	const annotated = written();
+	annotated.children[0].children.push({ uuid: 'm', content: 'mine', children: [] });
+	const added = written();
+	added.children.push({ uuid: 'm', content: 'mine', children: [] });
+	const referenced = written();
+	referenced.children[1].content += '\nid:: 123';
+	for (const block of [annotated, added, referenced]) {
+		const plan = planFullText([block], ['three']);
+		assert.deepEqual(plan.remove, []);
+		assert.deepEqual(plan.release, [{ uuid: 'p', content: 'Full text' }]);
+		assert.ok(plan.add);
+	}
 });

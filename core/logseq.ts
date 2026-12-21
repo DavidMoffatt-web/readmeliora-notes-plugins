@@ -75,6 +75,11 @@ export function sameBlock(a: string, b: string): boolean {
 
 const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim();
 
+/** A note's key as a property holds it: unchanged, but for line breaks, which would end the property. */
+export function idValue(key: string): string {
+	return key.replace(/\r/g, '\\r').replace(/\n/g, '\\n').trim();
+}
+
 export const PAGE_PROPERTIES = [
 	ID_PROPERTY,
 	// Not `title::`: in a file graph that renames the page.
@@ -95,7 +100,7 @@ export function pageProperties(note: SyncedNote, server: string): Map<string, st
 	const set = (name: string, value: string | null | undefined) => {
 		if (value) properties.set(name, oneLine(value));
 	};
-	set(ID_PROPERTY, note.key);
+	properties.set(ID_PROPERTY, idValue(note.key));
 	set('full-title', note.title);
 	set('source', note.url);
 	set('site', note.site);
@@ -122,16 +127,17 @@ export interface DesiredPage {
 }
 
 export function desiredPage(note: SyncedNote, server: string, renderer: Renderer): DesiredPage {
-	const header = [renderer.header(note, server)];
+	const clean = { ...note, title: safeText(note.title) };
+	const header = [renderer.header(clean, server)];
 	if (note.removed) header.push(REMOVED_NOTICE);
 	if (!note.highlights.length) header.push(EMPTY_NOTICE);
 	return {
 		header: safeText(header.filter(Boolean).join('\n')),
 		highlights: note.highlights.map((highlight) => ({
 			id: highlight.id,
-			// The template's own lines are trusted; only the Highlight's text can look like a property.
+			// The template's own lines are trusted; only synced text can look like a block or property.
 			body: renderer
-				.highlight(highlight, note, server, null)
+				.highlight({ ...highlight, excerpt: safeText(highlight.excerpt) }, clean, server, null)
 				.split('\n')
 				.map((line) => (PROPERTY_LINE.test(line) ? line.replace('::', ':\u200b:') : line))
 				.join('\n')
@@ -203,7 +209,13 @@ export function planPage(blocks: Block[], desired: DesiredPage, deleted: Deleted
 			}
 		}
 	} else if (found) {
-		operations.push({ type: 'remove', uuid: (found as Block).uuid });
+		const { uuid, content, children } = found as Block;
+		if (!children.length) operations.push({ type: 'remove', uuid });
+		else {
+			// Removing it would take the blocks under it along, so it is only emptied.
+			const empty = mergeBlock(content, '', new Map([[HEADER_PROPERTY, 'true']]), []);
+			if (!sameBlock(content, empty)) operations.push({ type: 'update', uuid, content: empty, highlightId: null });
+		}
 	}
 
 	// Inserted after the Highlight before it in reading order, or before the next one already there.
@@ -230,7 +242,15 @@ export function planPage(blocks: Block[], desired: DesiredPage, deleted: Deleted
 			operations.push({ type: 'update', uuid: block.uuid, content, highlightId: wanted.id });
 		}
 		const child = block.children.find((c) => splitBlock(c.content).properties.get(NOTE_PROPERTY) === wanted.id);
-		if (wanted.note) {
+		if (child && !wanted.note) {
+			if (!child.children.length) operations.push({ type: 'remove', uuid: child.uuid });
+			else {
+				const empty = mergeBlock(child.content, '', new Map([[NOTE_PROPERTY, wanted.id]]), []);
+				if (!sameBlock(child.content, empty)) {
+					operations.push({ type: 'update', uuid: child.uuid, content: empty, highlightId: wanted.id });
+				}
+			}
+		} else if (wanted.note) {
 			if (!child) {
 				operations.push({ type: 'add-child', uuid: block.uuid, content: noteContent(wanted.id, wanted.note), highlightId: wanted.id });
 			} else {
@@ -239,8 +259,6 @@ export function planPage(blocks: Block[], desired: DesiredPage, deleted: Deleted
 					operations.push({ type: 'update', uuid: child.uuid, content: next, highlightId: wanted.id });
 				}
 			}
-		} else if (child) {
-			operations.push({ type: 'remove', uuid: child.uuid });
 		}
 	});
 
@@ -249,8 +267,11 @@ export function planPage(blocks: Block[], desired: DesiredPage, deleted: Deleted
 		if (live.has(id)) continue;
 		const { body, properties } = splitBlock(block.content);
 		if (properties.get(DELETED_PROPERTY) === 'true') continue;
-		// A block with the user's own blocks under it is kept too: removing it would take them along.
-		const theirs = block.children.some((c) => splitBlock(c.content).properties.get(NOTE_PROPERTY) !== id);
+		// Removing a block takes everything under it, so one holding anything of the user's is kept. The
+		// plugin's own is only its note block, with nothing under that.
+		const theirs = block.children.some(
+			(c) => splitBlock(c.content).properties.get(NOTE_PROPERTY) !== id || c.children.length > 0
+		);
 		if (deleted === 'keep' || theirs) {
 			properties.set(DELETED_PROPERTY, 'true');
 			operations.push({ type: 'update', uuid: block.uuid, content: joinBlock(body, properties), highlightId: null });
@@ -312,30 +333,142 @@ function propertyText(block: unknown, name: string): string | null {
 }
 
 /**
- * The pages holding a property, by its value, from datascript results: rows of `[page]` (the page
- * carries the property) or `[page, block]` (a block on it does).
+ * Every page holding a property, from datascript results: rows of `[page]` (the page carries the
+ * property) or `[page, block]` (its properties block does).
  */
-export function pageIndex(rows: unknown, property: string): Map<string, PageRef> {
-	const found = new Map<string, PageRef>();
-	if (!Array.isArray(rows)) return found;
+export function pageList(rows: unknown, property: string): (PageRef & { id: string })[] {
+	const found = new Map<string, PageRef & { id: string }>();
+	if (!Array.isArray(rows)) return [];
 	for (const row of rows) {
 		if (!Array.isArray(row)) continue;
 		const page: unknown = row[0];
-		const value = propertyText(row[row.length - 1], property);
+		const id = propertyText(row[row.length - 1], property)?.trim();
 		const name = field(page, 'original-name', 'originalName', 'name');
-		if (value && typeof name === 'string' && name && !found.has(value)) found.set(value, { name });
+		if (id && typeof name === 'string' && name && !found.has(name)) found.set(name, { id, name });
 	}
-	return found;
+	return [...found.values()];
 }
 
-/** The two queries that find every page with a property: on the page itself, or on one of its blocks. */
+/** The page for each value of a property, the first one when there are several. */
+export function pageIndex(rows: unknown, property: string): Map<string, PageRef> {
+	const index = new Map<string, PageRef>();
+	for (const { id, name } of pageList(rows, property)) if (!index.has(id)) index.set(id, { name });
+	return index;
+}
+
+const PULL = '[:block/name :block/original-name :block/properties :block/properties-text-values]';
+const has = (property: string) => `[(get ?props :${property}) ?value]`;
+
+/** The pages that carry a property themselves. */
+export function pageQuery(property: string): string {
+	return `[:find (pull ?p ${PULL}) :where [?p :block/name] [?p :block/properties ?props] ${has(property)}]`;
+}
+
+/**
+ * The queries that find a page by its own property: on the page, or on its properties block, which
+ * may be all a page just written has. A property on any other block says nothing about the page.
+ */
 export function propertyQueries(property: string): string[] {
-	const pull = '[:block/name :block/original-name :block/properties :block/properties-text-values]';
-	const has = `[(get ?props :${property}) ?value]`;
 	return [
-		`[:find (pull ?p ${pull}) :where [?p :block/name] [?p :block/properties ?props] ${has}]`,
-		`[:find (pull ?p ${pull}) (pull ?b ${pull}) :where [?b :block/properties ?props] ${has} [?b :block/page ?p]]`
+		pageQuery(property),
+		`[:find (pull ?p ${PULL}) (pull ?b ${PULL}) :where [?b :block/pre-block? true] [?b :block/properties ?props] ${has(property)} [?b :block/page ?p]]`
 	];
+}
+
+/** The page's properties block, its first, when it carries this property. */
+export function propertiesBlock(blocks: Block[], property: string): Block | null {
+	const first = blocks[0];
+	return first && splitBlock(first.content).properties.has(property) ? first : null;
+}
+
+/** Whether a page's own properties carry this note's id. */
+export function ownsPage(blocks: Block[], property: string, key: string): boolean {
+	const block = propertiesBlock(blocks, property);
+	return !!block && splitBlock(block.content).properties.get(property) === idValue(key);
+}
+
+/** A first "Reset", waiting for the second that confirms it. */
+export interface ResetAsked {
+	graph: string;
+	at: number;
+}
+
+export function resetConfirmed(asked: ResetAsked | null, graph: string, now: number, within: number): boolean {
+	return asked !== null && asked.graph === graph && now - asked.at <= within;
+}
+
+export interface ResetPage {
+	property: string;
+	id: string;
+	name: string;
+}
+
+export interface Remover {
+	currentGraph(): Promise<string | null>;
+	blocks(name: string): Promise<Block[]>;
+	deletePage(name: string): Promise<void>;
+}
+
+/**
+ * Deletes the pages, stopping if the graph is no longer the one asked about, and leaving any page whose
+ * own properties no longer carry the id. How many were deleted.
+ */
+export async function deletePages(pages: ResetPage[], graph: string, remover: Remover): Promise<number> {
+	const checkGraph = async () => {
+		if ((await remover.currentGraph()) !== graph) throw new Error('The graph was changed.');
+	};
+	let deleted = 0;
+	for (const page of pages) {
+		await checkGraph();
+		if (!ownsPage(await remover.blocks(page.name), page.property, page.id)) continue;
+		await checkGraph();
+		await remover.deletePage(page.name);
+		deleted += 1;
+	}
+	return deleted;
+}
+
+/** FNV-1a over the paragraphs, ignoring the spacing Logseq may change. */
+function textHash(paragraphs: string[]): string {
+	const value = JSON.stringify(paragraphs.map((text) => splitBlock(text).body.split('\n').map((line) => line.trim())));
+	let hash = 0x811c9dc5;
+	for (let i = 0; i < value.length; i += 1) hash = Math.imul(hash ^ value.charCodeAt(i), 0x01000193);
+	return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+export interface FullTextPlan {
+	/** Old copies nothing was done to, safe to remove. */
+	remove: string[];
+	/** Old copies the user has added to, which become their own. */
+	release: { uuid: string; content: string }[];
+	/** The new text's parent block, or null when the page already has this text or there is none. */
+	add: string | null;
+}
+
+/** How a full text page's blocks change. The parent's property records what was written under it. */
+export function planFullText(blocks: Block[], paragraphs: string[]): FullTextPlan {
+	const plan: FullTextPlan = { remove: [], release: [], add: null };
+	const hash = textHash(paragraphs);
+	const old = blocks.filter((block) => splitBlock(block.content).properties.has(FULL_TEXT_PROPERTY));
+	if (paragraphs.length && old.some((block) => splitBlock(block.content).properties.get(FULL_TEXT_PROPERTY) === hash)) {
+		return plan;
+	}
+	for (const block of old) {
+		const { body, properties } = splitBlock(block.content);
+		const untouched =
+			body === 'Full text' &&
+			block.children.every(
+				(c) => !c.children.length && [...splitBlock(c.content).properties.keys()].every((name) => name === 'collapsed')
+			) &&
+			textHash(block.children.map((c) => c.content)) === properties.get(FULL_TEXT_PROPERTY);
+		if (untouched) plan.remove.push(block.uuid);
+		else {
+			properties.delete(FULL_TEXT_PROPERTY);
+			plan.release.push({ uuid: block.uuid, content: joinBlock(body, properties) });
+		}
+	}
+	if (paragraphs.length) plan.add = joinBlock('Full text', new Map([[FULL_TEXT_PROPERTY, hash]]));
+	return plan;
 }
 
 /** The few things applying a plan needs from the graph, for one page. */

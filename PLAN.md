@@ -27,7 +27,8 @@ Terms follow `CONTEXT.md`. Server changes live in the ReadMeliora repo, whose `d
 - One per Item, or per page address for Page Highlights, under the chosen folder or namespace, in a folder for its type.
 - Found by the `readmeliora-id` property, never by name.
 - Obsidian rewrites the Managed Section. Logseq keeps one block per Highlight and updates it in place.
-- Default layout is fixed; users may change the name, header and highlight templates (Nunjucks).
+- Default layout is fixed; users may change the name, header and highlight templates (Nunjucks). Properties are fixed, not templated, in 0.3.0. Where Nunjucks cannot run, the default layout is written without it.
+- Nothing the user added is removed: an Obsidian note with a start marker and no end marker is left alone; a Logseq block with anything of the user's under it is kept.
 - Optional full text note, and a line in the Daily Note or Journal after a sync.
 
 ## Deletions

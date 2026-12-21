@@ -2,9 +2,8 @@ import { App, Notice, PluginSettingTab, Setting, normalizePath } from 'obsidian'
 import { labelList } from '../core/filters.ts';
 import { cleanFolder } from '../core/naming.ts';
 import { DEFAULT_SERVER, SYNC_INTERVALS, cleanServer } from '../core/settings.ts';
-import { DEFAULT_NAME_TEMPLATE } from '../core/templates.ts';
+import { DEFAULT_HEADER_TEMPLATE, DEFAULT_NAME_TEMPLATE, OBSIDIAN_HIGHLIGHT_TEMPLATE } from '../core/templates.ts';
 import type ReadMelioraPlugin from './main.ts';
-import { DEFAULT_SETTINGS } from './settings.ts';
 
 export class ReadMelioraSettingTab extends PluginSettingTab {
 	private readonly plugin: ReadMelioraPlugin;
@@ -120,7 +119,7 @@ export class ReadMelioraSettingTab extends PluginSettingTab {
 					.setIcon('rotate-ccw')
 					.setTooltip('Back to the default')
 					.onClick(async () => {
-						change(fallback);
+						change('');
 						await this.plugin.saveSettings();
 						this.display();
 					})
@@ -244,10 +243,10 @@ export class ReadMelioraSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Templates')
-			.setDesc('Nunjucks (Jinja2 syntax). The variables are listed in the plugin\'s README. Run "Resync all" to apply a change to existing notes.')
+			.setDesc('Empty uses the default, shown in grey. Nunjucks (Jinja2 syntax); the variables are listed in the plugin\'s README. Run "Resync all" to apply a change to existing notes.')
 			.setHeading();
 		this.template('Note name', 'Names new notes.', settings.nameTemplate, DEFAULT_NAME_TEMPLATE, (value) => (settings.nameTemplate = value));
-		this.template('Header', 'Text at the top of the synced section.', settings.headerTemplate, DEFAULT_SETTINGS.headerTemplate, (value) => (settings.headerTemplate = value));
-		this.template('Highlight', 'Each highlight.', settings.highlightTemplate, DEFAULT_SETTINGS.highlightTemplate, (value) => (settings.highlightTemplate = value));
+		this.template('Header', 'Text at the top of the synced section.', settings.headerTemplate, DEFAULT_HEADER_TEMPLATE, (value) => (settings.headerTemplate = value));
+		this.template('Highlight', 'Each highlight.', settings.highlightTemplate, OBSIDIAN_HIGHLIGHT_TEMPLATE, (value) => (settings.highlightTemplate = value));
 	}
 }

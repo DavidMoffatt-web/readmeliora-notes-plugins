@@ -1,10 +1,15 @@
 // The sync loop, the same for both plugins. The plugin supplies the writer that puts notes in place.
 import { ApiError, type Client } from './client.ts';
 import { matchesFilter, type NoteFilter } from './filters.ts';
-import type { ItemText, PendingText, SyncedNote } from './types.ts';
+import type { FailedNote, ItemText, PendingText, SyncedNote, TextState } from './types.ts';
 
 /** Pages per sync at most; a first sync of a big library takes a few. */
 export const MAX_PAGES = 200;
+/** Tries before a full text that keeps failing is given up. */
+export const TEXT_TRIES = 3;
+
+/** Thrown by a writer when nothing more may be written, such as after a graph switch. */
+export class StopSync extends Error {}
 
 export interface WriteOutcome {
 	status: 'created' | 'updated' | 'unchanged';
@@ -20,11 +25,17 @@ export interface NoteWriter {
 	write(note: SyncedNote): Promise<WriteOutcome>;
 	/** Saves an Item's full text beside its note. */
 	writeText(key: string, text: ItemText): Promise<void>;
+	/** Whether the note's full text is saved and whole. */
+	hasText(key: string): boolean | Promise<boolean>;
+	/** A note's key as the notes app holds it, when that differs; `only` is given in this form. */
+	idFor?(key: string): string;
 }
 
 export interface Progress {
 	cursor: string;
 	pendingText: PendingText[];
+	texts: TextState[];
+	failed: FailedNote[];
 }
 
 export interface SyncOptions {
@@ -34,6 +45,9 @@ export interface SyncOptions {
 	/** Where the last sync stopped; empty fetches everything. */
 	cursor: string;
 	pendingText: PendingText[];
+	texts?: TextState[];
+	/** Notes that could not be written last time. */
+	failed?: FailedNote[];
 	fullText: boolean;
 	/** Fetch the full text of every note again ("Resync"). */
 	refetchText?: boolean;
@@ -51,22 +65,65 @@ export interface SyncResult {
 	links: string[];
 	/** With `only`: whether that note was in the feed. */
 	found: boolean;
+	/** Notes that could not be written and will be tried again. */
+	failed: number;
+	/** Those of them that were not failing before. */
+	newFailures: number;
+	/** Why the first of them failed. */
+	failure: string;
 }
+
+const stops = (cause: unknown) => cause instanceof StopSync || (cause instanceof ApiError && cause.status === 401);
 
 export async function runSync(options: SyncOptions): Promise<SyncResult> {
 	const { client, writer, filter, only, save } = options;
-	const result: SyncResult = { created: 0, updated: 0, highlights: 0, links: [], found: false };
-	const pending = new Map(options.fullText ? options.pendingText.map((entry) => [entry.key, entry.path]) : []);
-	const queued = () => [...pending].map(([key, path]) => ({ key, path }));
-	let cursor = only ? '' : options.cursor;
+	const result: SyncResult = {
+		created: 0,
+		updated: 0,
+		highlights: 0,
+		links: [],
+		found: false,
+		failed: 0,
+		newFailures: 0,
+		failure: ''
+	};
+	const idFor = (key: string) => writer.idFor?.(key) ?? key;
+	const pending = new Map(options.fullText ? options.pendingText.map((entry) => [entry.key, entry]) : []);
+	const texts = new Map((options.texts ?? []).map((entry) => [entry.key, entry]));
+	// Failed notes not met again yet, and those that failed in this run, in the order met.
+	const earlier = new Map((options.failed ?? []).map((entry) => [entry.key, entry]));
+	const known = new Set(earlier.keys());
+	const failed = new Map<string, FailedNote>();
+	// Starting where the first failed note was sent gets it, and every later change, sent again.
+	let cursor = only || !options.cursor ? '' : (options.failed?.[0]?.since ?? options.cursor);
+	let complete = false;
+	const progress = (): Progress => ({
+		cursor,
+		pendingText: [...pending.values()],
+		texts: [...texts.values()],
+		failed: [...failed.values(), ...(complete ? [] : earlier.values())]
+	});
 
 	for (let page = 0; page < MAX_PAGES; page += 1) {
-		const changes = await client.highlights(cursor);
+		const since = cursor;
+		const changes = await client.highlights(since);
 		for (const note of changes.notes) {
-			if (only && note.key !== only) continue;
-			// The filter decides which notes are made; notes already there stay up to date.
-			if (!(await writer.exists(note.key)) && !matchesFilter(note, filter)) continue;
-			const outcome = await writer.write(note);
+			if (only && idFor(note.key) !== only) continue;
+			earlier.delete(note.key);
+			let outcome: WriteOutcome;
+			try {
+				// The filter decides which notes are made; notes already there stay up to date.
+				if (!(await writer.exists(note.key)) && !matchesFilter(note, filter)) continue;
+				outcome = await writer.write(note);
+			} catch (cause) {
+				if (stops(cause)) throw cause;
+				console.error('ReadMeliora: could not write a note', note.key, cause);
+				failed.set(note.key, { key: note.key, since });
+				result.failure ||= cause instanceof Error ? cause.message : '';
+				if (!known.has(note.key)) result.newFailures += 1;
+				continue;
+			}
+			failed.delete(note.key);
 			result.found = true;
 			if (outcome.status === 'created') result.created += 1;
 			if (outcome.status === 'updated') result.updated += 1;
@@ -74,38 +131,62 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
 				result.links.push(outcome.link);
 				result.highlights += outcome.highlights;
 			}
-			if (options.fullText && note.textPath && (outcome.status === 'created' || options.refetchText)) {
-				pending.set(note.key, note.textPath);
+			if (options.fullText && note.textPath && note.highlights.length) {
+				// A new note needs its text and the link to it, whatever was fetched before.
+				if (outcome.status === 'created') texts.delete(note.key);
+				const version = note.textVersion;
+				const saved = texts.get(note.key);
+				const wanted =
+					outcome.status === 'created' || options.refetchText || (version && saved && saved.version !== version);
+				const current = version && saved?.version === version && (await writer.hasText(note.key));
+				const queued = pending.get(note.key);
+				if (queued || (wanted && !current)) {
+					const failures = queued && queued.version === version ? queued.failures : 0;
+					pending.set(note.key, { key: note.key, path: note.textPath, version, failures });
+				}
 			}
 		}
 		cursor = changes.cursor;
-		if (!only) await save({ cursor, pendingText: queued() });
-		if (!changes.hasMore || (only && result.found)) break;
+		complete = !changes.hasMore;
+		if (!only) await save(progress());
+		if (complete || (only && result.found)) break;
 	}
 
-	await fetchText(client, writer, pending, only);
-	if (!only) await save({ cursor, pendingText: queued() });
+	result.failed = failed.size;
+	await fetchText(options, pending, texts);
+	if (!only) await save(progress());
 	return result;
 }
 
-/** Fetches queued full texts until the daily allowance runs out; what is left is tried next sync. */
-async function fetchText(client: Client, writer: NoteWriter, pending: Map<string, string>, only?: string): Promise<void> {
-	for (const [key, path] of [...pending]) {
-		if (only && key !== only) continue;
-		let text: ItemText;
+/** Fetches queued full texts until the allowance or the connection runs out; what is left is tried next sync. */
+async function fetchText(
+	{ client, writer, only }: SyncOptions,
+	pending: Map<string, PendingText>,
+	texts: Map<string, TextState>
+): Promise<void> {
+	for (const [key, entry] of [...pending]) {
+		if (only && (writer.idFor?.(key) ?? key) !== only) continue;
 		try {
-			text = await client.itemText(path);
-		} catch (cause) {
-			if (cause instanceof ApiError && cause.status === 401) throw cause;
-			// Gone or not allowed: there is nothing to wait for.
-			if (cause instanceof ApiError && (cause.status === 403 || cause.status === 404)) {
-				pending.delete(key);
-				continue;
+			const saved = texts.get(key);
+			const etag = saved && (await writer.hasText(key)) ? saved.etag : '';
+			const answer = await client.itemText(entry.path, etag);
+			if (answer) {
+				await writer.writeText(key, answer.text);
+				const version = entry.version ?? '';
+				// The text's version is its ETag, for when the browser may not read the header.
+				texts.set(key, { key, version, etag: answer.etag || version });
+			} else if (saved) {
+				texts.set(key, { ...saved, version: entry.version ?? saved.version });
 			}
-			// Over the allowance, offline or a server fault.
-			return;
+			pending.delete(key);
+		} catch (cause) {
+			if (stops(cause)) throw cause;
+			// Over the allowance or offline: every other text would fail too.
+			if (cause instanceof ApiError && (cause.status === 429 || cause.status === 0)) return;
+			console.warn('ReadMeliora: could not save a full text', key, cause);
+			const failures = (entry.failures ?? 0) + 1;
+			if (failures >= TEXT_TRIES) pending.delete(key);
+			else pending.set(key, { ...entry, failures });
 		}
-		await writer.writeText(key, text);
-		pending.delete(key);
 	}
 }

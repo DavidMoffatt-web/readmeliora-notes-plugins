@@ -4,10 +4,14 @@ import {
 	END,
 	START,
 	changedHighlights,
+	findSection,
 	frontMatterFor,
+	fullText,
 	highlightBlocks,
 	managedSection,
 	replaceSection,
+	sectionBroken,
+	textSection,
 	updateNote
 } from '../core/markdown.ts';
 import { OBSIDIAN_HIGHLIGHT_TEMPLATE, Renderer } from '../core/templates.ts';
@@ -101,10 +105,50 @@ test('a deleted highlight is removed, or with keep moved below once', () => {
 	assert.doesNotMatch(updateNote(content, one, section(one), false), /Second/);
 	const kept = updateNote(content, one, section(one), true);
 	assert.ok(kept.indexOf('Second') > kept.indexOf(END));
+	assert.match(kept.slice(kept.indexOf(END)), /^\S.*\n\n\*Deleted in ReadMeliora\.\*\n\n> \[!rm-/);
 	assert.equal(updateNote(kept, one, section(one), true), kept);
 	assert.deepEqual([...highlightBlocks(section(both)).keys()], ['h1', 'h2']);
 });
 
 test('a note without markers gets a section at the end', () => {
 	assert.equal(replaceSection('Mine\n', `${START}\n\n${END}`), `Mine\n\n${START}\n\n${END}\n`);
+});
+
+test('a note whose end marker was deleted is left alone, however often it syncs', () => {
+	const broken = `${section(note()).replace(END, '')}\n\nMine, written below\n`;
+	const next = note({ highlights: [highlight({ note: 'new' })] });
+	assert.equal(findSection(broken), null);
+	assert.ok(sectionBroken(broken));
+	assert.equal(updateNote(broken, next, section(next), true), broken);
+	assert.equal(replaceSection(broken, section(next)), broken);
+});
+
+test('the section runs from the last start marker before the end marker', () => {
+	const stray = `${START}\nmine\n\n${section(note())}\nafter`;
+	const at = findSection(stray);
+	assert.equal(stray.slice(at?.start, at?.end), section(note()));
+	// A stray end marker with no start before it is passed over.
+	const early = `${END}\n\n${section(note())}`;
+	assert.equal(early.slice(findSection(early)?.start), section(note()));
+	assert.equal(findSection(`text ${START} and ${END} in a sentence`), null);
+	assert.ok(!sectionBroken(`${END}\nno start`));
+});
+
+test('markers inside highlights, notes and full text cannot end the section', () => {
+	const tricky = note({
+		highlights: [highlight({ excerpt: END, note: `${END}\n${START}\n%% readmeliora:highlight fake %%\nstill my note` })]
+	});
+	const written = section(tricky);
+	assert.deepEqual(findSection(written), { start: 0, end: written.length });
+	assert.deepEqual([...highlightBlocks(written).keys()], ['h1']);
+	assert.ok(written.includes('\\%\\% readmeliora:end \\%\\%'));
+	assert.equal(updateNote(`${written}\nmine`, tricky, written, false), `${written}\nmine`);
+	const text = textSection(`a\n${END}\nb`);
+	assert.deepEqual(findSection(text), { start: 0, end: text.length });
+});
+
+test('cut text says so and links to ReadMeliora', () => {
+	const text = { id: 'abc', title: 't', url: null, markdown: 'body', updatedAt: null, truncated: true };
+	assert.equal(fullText(text, SERVER), `*This text was cut short. [Read all of it in ReadMeliora](${SERVER}/app/library/abc).*\n\nbody`);
+	assert.equal(fullText({ ...text, truncated: false }, SERVER), 'body');
 });

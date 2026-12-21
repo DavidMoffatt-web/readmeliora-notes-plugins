@@ -14,11 +14,13 @@ Status: beta.
 
 - Sync when the app opens, on a timer (5 minutes to 5 hours, or off) and on **Sync now**.
 - Put new notes in a folder (Obsidian) or page namespace (Logseq) you choose, sorted into Articles, PDFs, Books, Videos, Emails, Web pages and Other (can be turned off).
-- Record title, source, site, type, labels, saved date, cover picture, word count and a link back to ReadMeliora as properties.
+- Record title, source, site, type, labels, saved date, cover picture, word count and a link back to ReadMeliora as properties. These properties are fixed: the templates do not change them.
+- Never remove anything you added. A note whose synced part has lost its end marker (Obsidian) is left alone and reported, and a block with your blocks under it is kept (Logseq).
+- One note that cannot be written does not stop the rest; it is tried again on the next sync.
 - Find notes by their ReadMeliora id, so you can rename and move them.
 - Update highlights in place. A highlight deleted in ReadMeliora is removed, or kept if you prefer.
 - Choose what syncs: by label, or only articles whose highlights have notes. The filter decides which notes are made; notes you already have keep updating and are never deleted by it.
-- Optionally save the full article text as its own note under `Full text/`, and add a line to today's daily note or journal after a sync.
+- Optionally save the full article text (fetched again when it changes, with a note when it was too long to send whole) as its own note under `Full text/`, and add a line to today's daily note or journal after a sync.
 - **Resync this note** (or page) and **Resync all** rewrite from ReadMeliora. **Resync all** also applies changed templates and filters.
 - Templates in Nunjucks (Jinja2 syntax).
 
@@ -43,7 +45,7 @@ See [logseq/README.md](logseq/README.md) for how pages are laid out.
 
 ## Templates
 
-Three templates: the **name** of new notes (default `{{ title }}`), a **header** at the top of the synced part (empty by default) and each **highlight**. An empty template means the default. A template with a mistake does not stop the sync: the default is used and you are told once. A line that ends with a `{% … %}` tag is joined to the next line's output; use `{{ 'x' if y }}` inside a line.
+Three templates: the **name** of new notes (default `{{ title }}`), a **header** at the top of the synced part (empty by default) and each **highlight**. An empty template means the default, shown in the Obsidian settings; a custom template only replaces the text it covers, not the properties. A template with a mistake does not stop the sync: the default is used and you are told once. A line that ends with a `{% … %}` tag is joined to the next line's output; use `{{ 'x' if y }}` inside a line.
 
 Variables in the name and header templates, and in highlight templates as `item.<name>`:
 
@@ -76,6 +78,10 @@ Variables in the highlight template:
 | `isScreenshot` | True for a screenshot highlight |
 
 Filters: `quote` puts `> ` before each line, `date` gives `YYYY-MM-DD`, plus Nunjucks' own.
+
+## Upgrading from 0.2.0
+
+Folders by type stays off, so new notes keep going where they did; turn it on in the settings. Needs Obsidian 1.5.7 or later.
 
 ## Develop
 

@@ -1,4 +1,7 @@
-// Settings both plugins share.
+// Settings both plugins share, and reading what they stored.
+import { record } from './parse.ts';
+import type { FailedNote, PendingText, TextState } from './types.ts';
+
 export const DEFAULT_SERVER = 'https://readmeliora.com';
 
 export const SYNC_INTERVALS: [number, string][] = [
@@ -13,4 +16,35 @@ export const SYNC_INTERVALS: [number, string][] = [
 
 export function cleanServer(value: string): string {
 	return value.trim().replace(/\/+$/, '') || DEFAULT_SERVER;
+}
+
+/** A stored template; the default's own text is stored as '', so a later default reaches it. */
+export function templateSetting(stored: unknown, fallback: string): string {
+	return typeof stored === 'string' && stored.trim() !== fallback.trim() ? stored : '';
+}
+
+const entries = (value: unknown) => (Array.isArray(value) ? value.map(record) : []);
+const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+export function readPendingText(value: unknown): PendingText[] {
+	return entries(value)
+		.map((entry) => ({
+			key: text(entry.key),
+			path: text(entry.path),
+			version: text(entry.version) || null,
+			failures: typeof entry.failures === 'number' ? entry.failures : 0
+		}))
+		.filter((entry) => entry.key && entry.path);
+}
+
+export function readTexts(value: unknown): TextState[] {
+	return entries(value)
+		.map((entry) => ({ key: text(entry.key), version: text(entry.version), etag: text(entry.etag) }))
+		.filter((entry) => entry.key);
+}
+
+export function readFailed(value: unknown): FailedNote[] {
+	return entries(value)
+		.map((entry) => ({ key: text(entry.key), since: text(entry.since) }))
+		.filter((entry) => entry.key);
 }

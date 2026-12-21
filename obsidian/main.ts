@@ -1,11 +1,12 @@
 import { Notice, Plugin, type TFile } from 'obsidian';
 import { ApiError, createClient } from '../core/client.ts';
 import { ID_PROPERTY, TEXT_ID_PROPERTY } from '../core/markdown.ts';
-import { dailyLine, summary } from '../core/summary.ts';
+import { waitFor } from '../core/ready.ts';
+import { dailyLine, failureLine, summary } from '../core/summary.ts';
 import { runSync } from '../core/sync.ts';
 import { appendToDailyNote } from './daily-note.ts';
 import { obsidianHttp } from './http.ts';
-import { DEFAULT_SETTINGS, type ReadMelioraSettings } from './settings.ts';
+import { DEFAULT_SETTINGS, readSettings, type ReadMelioraSettings } from './settings.ts';
 import { ReadMelioraSettingTab } from './settings-tab.ts';
 import { VaultWriter } from './vault-sync.ts';
 
@@ -23,6 +24,8 @@ export default class ReadMelioraPlugin extends Plugin {
 	disconnected = false;
 	private syncTimer: number | null = null;
 	private syncing = false;
+	/** Resolves once Obsidian has read the vault's properties, which finding notes by id needs. */
+	private indexed: Promise<void> = Promise.resolve();
 	private settingTab: ReadMelioraSettingTab | null = null;
 
 	async onload(): Promise<void> {
@@ -50,9 +53,32 @@ export default class ReadMelioraPlugin extends Plugin {
 			name: 'Resync all',
 			callback: () => this.sync({ quiet: false, resync: true })
 		});
+		this.indexed = this.whenIndexed();
 		this.app.workspace.onLayoutReady(() => {
 			void this.sync({ quiet: true });
 			this.scheduleSync();
+		});
+	}
+
+	private whenIndexed(): Promise<void> {
+		const cache = this.app.metadataCache;
+		let resolved = false;
+		// Listened for from the start: it may fire before the layout is ready.
+		this.registerEvent(cache.on('resolved', () => (resolved = true)));
+		return new Promise((done) => {
+			this.app.workspace.onLayoutReady(() => {
+				done(
+					waitFor(
+						// Turned on after startup, the event may not come again, but every note has its links.
+						() => resolved || this.app.vault.getMarkdownFiles().every((file) => file.path in cache.resolvedLinks),
+						(ready) => {
+							const ref = cache.on('resolved', ready);
+							return () => cache.offref(ref);
+						},
+						30_000
+					)
+				);
+			});
 		});
 	}
 
@@ -68,7 +94,7 @@ export default class ReadMelioraPlugin extends Plugin {
 	}
 
 	async loadSettings(): Promise<void> {
-		this.settings = { ...DEFAULT_SETTINGS, ...((await this.loadData()) as Partial<ReadMelioraSettings> | null) };
+		this.settings = readSettings(await this.loadData());
 	}
 
 	async saveSettings(): Promise<void> {
@@ -101,6 +127,9 @@ export default class ReadMelioraPlugin extends Plugin {
 		// A fresh cursor: the first sync sends every note, and adopts the ones already in the vault by id.
 		this.settings.cursor = '';
 		this.settings.lastSyncAt = '';
+		this.settings.pendingText = [];
+		this.settings.texts = [];
+		this.settings.failed = [];
 		this.disconnected = false;
 		await this.saveSettings();
 		void this.sync({ quiet: false });
@@ -122,6 +151,8 @@ export default class ReadMelioraPlugin extends Plugin {
 		this.settings.deviceName = '';
 		this.settings.cursor = '';
 		this.settings.pendingText = [];
+		this.settings.texts = [];
+		this.settings.failed = [];
 		await this.saveSettings();
 	}
 
@@ -137,9 +168,11 @@ export default class ReadMelioraPlugin extends Plugin {
 		this.syncing = true;
 		const progress = quiet ? null : new Notice('ReadMeliora: syncing…', 0);
 		try {
+			await this.indexed;
 			// "Resync all" starts over, and stays started over if it is interrupted.
 			if (resync && !only) {
 				this.settings.cursor = '';
+				this.settings.failed = [];
 				await this.saveSettings();
 			}
 			const client = this.client();
@@ -150,17 +183,21 @@ export default class ReadMelioraPlugin extends Plugin {
 				filter: { labels: this.settings.labelFilter, onlyWithNotes: this.settings.onlyWithNotes },
 				cursor: this.settings.cursor,
 				pendingText: this.settings.pendingText,
+				texts: this.settings.texts,
+				failed: this.settings.failed,
 				fullText: this.settings.fullText,
 				refetchText: resync,
 				only,
-				save: async ({ cursor, pendingText }) => {
-					this.settings.cursor = cursor;
-					this.settings.pendingText = pendingText;
+				save: async (progress) => {
+					Object.assign(this.settings, progress);
 					await this.saveSettings();
 				}
 			});
 			if (writer.renderer.error) new Notice(`ReadMeliora: ${writer.renderer.error}`, 10_000);
+			const failures = failureLine(result);
+			if (failures && (!quiet || result.newFailures)) new Notice(`ReadMeliora: ${failures}`, 10_000);
 			if (only) {
+				if (failures) return;
 				new Notice(result.found ? 'ReadMeliora: note resynced.' : 'ReadMeliora: this note has no highlights in ReadMeliora now.');
 				return;
 			}

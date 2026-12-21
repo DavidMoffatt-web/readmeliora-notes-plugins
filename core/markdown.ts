@@ -1,6 +1,6 @@
 // How an Obsidian Highlight Note reads. Pure text work, no Obsidian APIs.
 import type { Renderer } from './templates.ts';
-import type { SyncedNote } from './types.ts';
+import type { ItemText, SyncedNote } from './types.ts';
 
 export const START = '%% readmeliora:start %%';
 export const END = '%% readmeliora:end %%';
@@ -12,6 +12,14 @@ export const ID_PROPERTY = 'readmeliora-id';
 export const TEXT_ID_PROPERTY = 'readmeliora-text-id';
 export const REMOVED_NOTICE = '*This is no longer in ReadMeliora. Its highlights are kept here.*';
 export const EMPTY_NOTICE = '*No highlights left in ReadMeliora.*';
+export const DELETED_NOTICE = '*Deleted in ReadMeliora.*';
+
+const MARKER_LINE = /^[ \t]*%% readmeliora:(?:start|end|highlight \S+) %%[ \t\r]*$/gm;
+
+/** Stops a line of the user's text from reading as one of the plugin's markers. */
+export function escapeMarkers(text: string): string {
+	return text.replace(MARKER_LINE, (line) => line.replaceAll('%%', '\\%\\%'));
+}
 
 /**
  * Front matter properties the plugin owns. Everything else in the front matter is left alone.
@@ -39,24 +47,35 @@ export function frontMatterFor(note: SyncedNote, server: string): Record<string,
 export function managedSection(note: SyncedNote, server: string, images: Map<string, string>, renderer: Renderer): string {
 	const blocks = [START];
 	const header = renderer.header(note, server);
-	if (header) blocks.push(header);
+	if (header) blocks.push(escapeMarkers(header));
 	if (note.removed) blocks.push(REMOVED_NOTICE);
 	if (!note.highlights.length) blocks.push(EMPTY_NOTICE);
 	for (const highlight of note.highlights) {
 		const body = renderer.highlight(highlight, note, server, images.get(highlight.id) ?? null);
-		blocks.push(`%% readmeliora:highlight ${highlight.id} %%\n${body}`);
+		blocks.push(`%% readmeliora:highlight ${highlight.id} %%\n${escapeMarkers(body)}`);
 	}
 	blocks.push(END);
 	return blocks.join('\n\n');
 }
 
-/** The Managed Section of a note, markers included, or null when its markers are gone. */
+/** Where a marker stands as a whole line. */
+function markerLines(content: string, marker: string): number[] {
+	return [...content.matchAll(new RegExp(`^${marker}[ \\t\\r]*$`, 'gm'))].map((match) => match.index);
+}
+
+/** The Managed Section of a note, markers included: the first end marker and the last start before it. */
 export function findSection(content: string): { start: number; end: number } | null {
-	const start = content.indexOf(START);
-	if (start === -1) return null;
-	const end = content.indexOf(END, start);
-	if (end === -1) return null;
-	return { start, end: end + END.length };
+	const starts = markerLines(content, START);
+	for (const end of markerLines(content, END)) {
+		const start = starts.filter((at) => at < end).pop();
+		if (start !== undefined) return { start, end: end + END.length };
+	}
+	return null;
+}
+
+/** A start marker whose end marker is gone: where the section stops is not known, so nothing is replaced. */
+export function sectionBroken(content: string): boolean {
+	return !findSection(content) && markerLines(content, START).length > 0;
 }
 
 /** Each Highlight's text in a Managed Section, by Highlight id, without its marker line. */
@@ -77,9 +96,13 @@ export function changedHighlights(before: string, after: string): number {
 	return [...highlightBlocks(after)].filter(([id, text]) => old.get(id) !== text).length;
 }
 
-/** Replaces the Managed Section, keeping everything around it; adds one at the end when the markers are gone. */
+/**
+ * Replaces the Managed Section, keeping everything around it. Adds one at the end of a note with no start
+ * marker, and leaves a note whose end marker is gone as it is.
+ */
 export function replaceSection(content: string, section: string): string {
 	const at = findSection(content);
+	if (!at && sectionBroken(content)) return content;
 	if (!at) return content.trim() ? `${content.replace(/\s*$/, '')}\n\n${section}\n` : `${section}\n`;
 	return content.slice(0, at.start) + section + content.slice(at.end);
 }
@@ -93,7 +116,7 @@ export function updateNote(content: string, note: SyncedNote, section: string, k
 	if (!at) return replaceSection(content, section);
 	const live = new Set(note.highlights.map((highlight) => highlight.id));
 	const kept = keepDeleted
-		? [...highlightBlocks(content.slice(at.start, at.end))].filter(([id]) => !live.has(id)).map(([, text]) => text)
+		? [...highlightBlocks(content.slice(at.start, at.end))].filter(([id]) => !live.has(id)).map(([, text]) => `${DELETED_NOTICE}\n\n${text}`)
 		: [];
 	const after = content.slice(at.end);
 	const moved = kept.length ? `\n\n${kept.join('\n\n')}` : '';
@@ -102,5 +125,12 @@ export function updateNote(content: string, note: SyncedNote, section: string, k
 
 /** The Managed Section of a full text note. */
 export function textSection(markdown: string): string {
-	return `${START}\n\n${markdown.trim()}\n\n${END}`;
+	return `${START}\n\n${escapeMarkers(markdown.trim())}\n\n${END}`;
+}
+
+/** The full text as written to a note, saying so first when the server cut it short. */
+export function fullText(text: ItemText, server: string): string {
+	if (!text.truncated) return text.markdown;
+	const link = text.id ? `${server}/app/library/${encodeURIComponent(text.id)}` : server;
+	return `*This text was cut short. [Read all of it in ReadMeliora](${link}).*\n\n${text.markdown}`;
 }

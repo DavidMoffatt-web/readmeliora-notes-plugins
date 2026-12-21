@@ -59,6 +59,7 @@ function note(value: unknown): SyncedNote | null {
 		picture: picture && /^https?:\/\//i.test(picture) ? picture : null,
 		wordCount: numberOrNull(n.wordCount),
 		textPath: apiPath(n.textPath),
+		textVersion: textOrNull(n.textVersion),
 		highlights: list(n.highlights)
 			.map(highlight)
 			.filter((h) => h !== null),
@@ -103,6 +104,7 @@ export function parseItemText(value: unknown): ItemText {
 		title: text(body.title),
 		url: textOrNull(body.url),
 		markdown: body.markdown,
-		updatedAt: textOrNull(body.updatedAt)
+		updatedAt: textOrNull(body.updatedAt),
+		truncated: body.truncated === true
 	};
 }

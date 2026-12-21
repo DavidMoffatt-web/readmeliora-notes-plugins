@@ -37,6 +37,7 @@ export function note(changes: Partial<SyncedNote> = {}): SyncedNote {
 		picture: null,
 		wordCount: null,
 		textPath: null,
+		textVersion: null,
 		highlights: [highlight()],
 		deletedHighlightIds: [],
 		...changes

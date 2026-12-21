@@ -3,10 +3,12 @@ import { test } from 'node:test';
 import { ApiError, createClient, type HttpRequest, type HttpResponse } from '../core/client.ts';
 import { labelList, matchesFilter } from '../core/filters.ts';
 import { formatJournalDate, journalDay } from '../core/journal.ts';
-import { cleanFolder, fileNameFor, folderFor, freeName } from '../core/naming.ts';
+import { cleanFolder, fileNameFor, findIgnoringCase, folderFor, placeName } from '../core/naming.ts';
 import { parseSyncPage } from '../core/parse.ts';
-import { cleanServer } from '../core/settings.ts';
-import { dailyLine, summary } from '../core/summary.ts';
+import { cleanServer, readPendingText, templateSetting } from '../core/settings.ts';
+import { waitFor } from '../core/ready.ts';
+import { readSettings } from '../obsidian/settings.ts';
+import { dailyLine, failureLine, summary } from '../core/summary.ts';
 import { highlight, note } from './fixtures.ts';
 
 test('file names', () => {
@@ -28,9 +30,62 @@ test('folders', () => {
 	assert.equal(folderFor(note({ type: 'pdf' }), 'R', false), 'R');
 });
 
-test('a taken name gets a number', async () => {
+test('a taken name gets a number, and the note already there is adopted', async () => {
 	const taken = new Set(['a', 'a 2']);
-	assert.equal(await freeName('a', (name) => taken.has(name)), 'a 3');
+	assert.deepEqual(await placeName('a', (name) => (taken.has(name) ? 'taken' : 'free')), { name: 'a 3', adopt: false });
+	assert.deepEqual(await placeName('a', (name) => (name === 'a' ? 'taken' : 'same')), { name: 'a 2', adopt: true });
+});
+
+test('names are compared ignoring case', () => {
+	assert.equal(findIgnoringCase([{ name: 'On Slow Mornings.md' }], 'on slow mornings.MD')?.name, 'On Slow Mornings.md');
+	assert.equal(findIgnoringCase([{ name: 'a.md' }], 'b.md'), undefined);
+});
+
+test('waiting ends when already ready, on the event, or after the time limit', async () => {
+	await waitFor(() => true, () => assert.fail('should not listen'), 10_000);
+	let unsubscribed = 0;
+	await waitFor(() => false, (done) => {
+		setTimeout(done, 1);
+		return () => (unsubscribed += 1);
+	}, 10_000);
+	await waitFor(() => false, () => () => (unsubscribed += 1), 1);
+	assert.equal(unsubscribed, 2);
+});
+
+test('a fresh install has type folders, an upgrade from 0.2.0 does not', () => {
+	assert.equal(readSettings(null).typeFolders, true);
+	assert.equal(readSettings({ folder: 'R', deviceKey: 'k' }).typeFolders, false);
+	assert.equal(readSettings({ typeFolders: true }).typeFolders, true);
+});
+
+test('stored settings are checked field by field', () => {
+	const settings = readSettings({
+		server: 7,
+		deviceKey: ['x'],
+		folder: null,
+		syncMinutes: 7,
+		deletedHighlights: 'nuke',
+		labelFilter: ['a', 3],
+		onlyWithNotes: 'yes',
+		pendingText: [{ key: 'k', path: '/api/x', failures: 2 }, { key: 'no path' }, 4],
+		texts: 'junk',
+		failed: [{ key: 'k', since: 'c' }, null],
+		cursor: {}
+	});
+	assert.equal(settings.server, 'https://readmeliora.com');
+	assert.deepEqual([settings.deviceKey, settings.folder, settings.cursor], ['', 'ReadMeliora', '']);
+	assert.deepEqual([settings.syncMinutes, settings.deletedHighlights, settings.onlyWithNotes], [30, 'remove', false]);
+	assert.deepEqual(settings.labelFilter, ['a']);
+	assert.deepEqual(settings.pendingText, [{ key: 'k', path: '/api/x', version: null, failures: 2 }]);
+	assert.deepEqual([settings.texts, settings.failed], [[], [{ key: 'k', since: 'c' }]]);
+	assert.deepEqual(readPendingText(undefined), []);
+});
+
+test('a template stored as the default’s text goes back to empty', () => {
+	assert.equal(templateSetting('{{ title }}', '{{ title }}'), '');
+	assert.equal(templateSetting('mine', '{{ title }}'), 'mine');
+	assert.equal(templateSetting(3, 'x'), '');
+	assert.equal(readSettings({ nameTemplate: '{{ title }}' }).nameTemplate, '');
 });
 
 test('filters', () => {
@@ -93,7 +148,9 @@ test('client errors carry the status and message, and the key stays on the serve
 });
 
 test('the daily line', () => {
-	const result = { created: 1, updated: 1, highlights: 2, links: ['A', 'B', 'A'], found: true };
+	const result = { created: 1, updated: 1, highlights: 2, links: ['A', 'B', 'A'], found: true, failed: 0, newFailures: 0, failure: '' };
+	assert.equal(failureLine(result), null);
+	assert.equal(failureLine({ ...result, failed: 1, failure: 'Why.' }), '1 note could not be written and will be tried again. Why.');
 	assert.equal(dailyLine(result), 'Synced 2 highlights from ReadMeliora: [[A]], [[B]]');
 	assert.equal(dailyLine({ ...result, highlights: 0, links: ['A'] }), 'Synced changes from ReadMeliora: [[A]]');
 	assert.equal(dailyLine({ ...result, links: [] }), null);
@@ -106,4 +163,29 @@ test('journal dates', () => {
 	assert.equal(formatJournalDate(date, 'MMM do, yyyy'), 'Dec 21st, 2026');
 	assert.equal(formatJournalDate(date, 'yyyy-MM-dd EEEE'), '2026-12-21 Monday');
 	assert.equal(formatJournalDate(new Date(2026, 0, 12), 'do MMMM'), '12th January');
+});
+
+test('unchanged text is asked for by ETag, and a refused header is retried without it', async () => {
+	const unchanged = fakeHttp({ status: 304, json: undefined });
+	assert.equal(await createClient(unchanged.http, 'https://s', 'k').itemText('/api/t', '"v1"'), null);
+	assert.equal(unchanged.requests[0].headers['if-none-match'], '"v1"');
+
+	const body = { id: 'i', title: 't', markdown: 'm', truncated: true };
+	const sent: (string | undefined)[] = [];
+	const refusing = createClient(async (request) => {
+		sent.push(request.headers['if-none-match']);
+		if (request.headers['if-none-match']) throw new Error('preflight');
+		return { status: 200, json: body, arrayBuffer: new ArrayBuffer(0), headers: { ETag: '"v2"' } };
+	}, 'https://s');
+	const answer = await refusing.itemText('/api/t', '"v1"');
+	assert.deepEqual(sent, ['"v1"', undefined]);
+	assert.equal(answer?.etag, '"v2"');
+	assert.equal(answer?.text.truncated, true);
+	const old = await createClient(fakeHttp({ json: { markdown: 'm' } }).http, 'https://s').itemText('/api/t');
+	assert.deepEqual([old?.etag, old?.text.truncated], ['', false]);
+});
+
+test('textVersion is read when the server sends it', () => {
+	const page = parseSyncPage({ cursor: '', notes: [{ key: 'a', textVersion: '"v"' }, { key: 'b' }] });
+	assert.deepEqual(page.notes.map((n) => n.textVersion), ['"v"', null]);
 });

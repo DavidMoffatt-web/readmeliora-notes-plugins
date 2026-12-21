@@ -9,6 +9,12 @@ export function summary({ created, updated }: SyncResult): string {
 	return `${parts.join(', ')}.`;
 }
 
+/** Null when every note was written. */
+export function failureLine({ failed, failure }: SyncResult): string | null {
+	if (!failed) return null;
+	return `${failed} ${failed === 1 ? 'note' : 'notes'} could not be written and will be tried again. ${failure}`.trim();
+}
+
 /** Null when the sync changed nothing. */
 export function dailyLine({ highlights, links }: SyncResult): string | null {
 	if (!links.length) return null;

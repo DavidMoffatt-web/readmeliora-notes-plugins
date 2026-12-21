@@ -6,11 +6,15 @@ import {
 	applyPlan,
 	changedCount,
 	desiredPage,
+	idValue,
 	joinBlock,
 	mergeBlock,
 	pageIndex,
+	ownsPage,
 	pageProperties,
+	planFullText,
 	planPage,
+	propertiesBlock,
 	propertyQueries,
 	splitBlock,
 	textBlocks,
@@ -19,9 +23,9 @@ import {
 	type PageEditor,
 	type PageRef
 } from '../../core/logseq.ts';
-import { ID_PROPERTY, TEXT_ID_PROPERTY } from '../../core/markdown.ts';
-import { TEXT_FOLDER, folderFor, freeName } from '../../core/naming.ts';
-import type { NoteWriter, WriteOutcome } from '../../core/sync.ts';
+import { ID_PROPERTY, TEXT_ID_PROPERTY, fullText } from '../../core/markdown.ts';
+import { TEXT_FOLDER, folderFor, placeName } from '../../core/naming.ts';
+import { StopSync, type NoteWriter, type WriteOutcome } from '../../core/sync.ts';
 import { LOGSEQ_HIGHLIGHT_TEMPLATE, Renderer } from '../../core/templates.ts';
 import type { ItemText, SyncedNote } from '../../core/types.ts';
 import type { Settings } from './settings.ts';
@@ -44,13 +48,8 @@ function toBlock(entity: BlockEntity): Block {
 	return { uuid: entity.uuid, content: entity.content ?? '', children: children.map(toBlock) };
 }
 
-async function pageBlocks(name: string): Promise<Block[]> {
+export async function pageBlocks(name: string): Promise<Block[]> {
 	return ((await logseq.Editor.getPageBlocksTree(name)) ?? []).map(toBlock);
-}
-
-/** The block holding the page's properties. */
-function propertiesBlock(blocks: Block[]): Block | null {
-	return blocks.find((block) => splitBlock(block.content).properties.has(ID_PROPERTY)) ?? null;
 }
 
 function pageEditor(page: string): PageEditor {
@@ -88,49 +87,70 @@ export class GraphWriter implements NoteWriter {
 
 	/** The user may switch graphs mid-sync; writing must stop then. */
 	private async checkGraph(): Promise<void> {
-		if ((await currentGraph()) !== this.graph) throw new Error('The graph was changed during the sync.');
+		if ((await currentGraph()) !== this.graph) throw new StopSync('The graph was changed during the sync.');
+	}
+
+	idFor(key: string): string {
+		return idValue(key);
 	}
 
 	exists(key: string): boolean {
-		return this.pages.has(key);
+		return this.pages.has(idValue(key));
 	}
 
-	private async newPageName(folder: string, name: string): Promise<string> {
-		const free = await freeName(name, async (candidate) => (await logseq.Editor.getPage(`${folder}/${candidate}`)) !== null);
-		return `${folder}/${free}`;
+	/** Where a new page goes: a free name, or the page already there with this id. */
+	private async place(folder: string, name: string, property: string, key: string): Promise<{ name: string; adopt: boolean }> {
+		const placed = await placeName(name, async (candidate) => {
+			const page = `${folder}/${candidate}`;
+			if ((await logseq.Editor.getPage(page)) === null) return 'free';
+			return ownsPage(await pageBlocks(page), property, key) ? 'same' : 'taken';
+		});
+		return { name: `${folder}/${placed.name}`, adopt: placed.adopt };
 	}
 
-	private async createPage(name: string, properties: Map<string, string>): Promise<void> {
+	/** Makes the page and its properties block, which creating it with properties does not promise. */
+	private async createPage(name: string, property: string, properties: Map<string, string>): Promise<void> {
 		const page = await logseq.Editor.createPage(name, Object.fromEntries(properties), { redirect: false, createFirstBlock: false });
 		if (!page) throw new Error(`Logseq did not make the page "${name}".`);
+		await this.writeProperties(name, property, await pageBlocks(name), properties);
 	}
 
 	async write(note: SyncedNote): Promise<WriteOutcome> {
 		await this.checkGraph();
 		const { server } = this.settings;
-		const existing = this.pages.get(note.key);
-		const name = existing?.name ?? (await this.newPageName(folderFor(note, this.settings.folder, this.settings.typeFolders), this.renderer.name(note, server)));
+		const id = idValue(note.key);
 		const properties = pageProperties(note, server);
-		let changed = false;
-
-		if (!existing) {
-			await this.createPage(name, properties);
-			this.pages.set(note.key, { name });
+		let name = this.pages.get(id)?.name;
+		let created = false;
+		if (!name) {
+			const folder = folderFor(note, this.settings.folder, this.settings.typeFolders);
+			const placed = await this.place(folder, this.renderer.name(note, server), ID_PROPERTY, note.key);
+			name = placed.name;
+			if (!placed.adopt) {
+				await this.createPage(name, ID_PROPERTY, properties);
+				created = true;
+			}
+			this.pages.set(id, { name });
 		}
-		const blocks = await pageBlocks(name);
-		if (existing) changed = await this.writeProperties(name, blocks, properties);
+		let changed = false;
+		let blocks = await pageBlocks(name);
+		if (!created) {
+			changed = await this.writeProperties(name, ID_PROPERTY, blocks, properties);
+			if (changed) blocks = await pageBlocks(name);
+		}
 
 		const operations = planPage(blocks, desiredPage(note, server, this.renderer), this.settings.deletedHighlights);
+		await this.checkGraph();
 		await applyPlan(operations, pageEditor(name));
 		return {
-			status: !existing ? 'created' : changed || operations.length ? 'updated' : 'unchanged',
+			status: created ? 'created' : changed || operations.length ? 'updated' : 'unchanged',
 			link: name,
 			highlights: changedCount(operations)
 		};
 	}
 
-	private async writeProperties(page: string, blocks: Block[], properties: Map<string, string>): Promise<boolean> {
-		const block = propertiesBlock(blocks);
+	private async writeProperties(page: string, property: string, blocks: Block[], properties: Map<string, string>): Promise<boolean> {
+		const block = propertiesBlock(blocks, property);
 		if (block) {
 			const content = updatedProperties(block.content, properties);
 			if (content === null) return false;
@@ -143,30 +163,41 @@ export class GraphWriter implements NoteWriter {
 		return true;
 	}
 
+	async hasText(key: string): Promise<boolean> {
+		const page = this.texts.get(idValue(key));
+		if (!page) return false;
+		return (await pageBlocks(page.name)).some((block) => splitBlock(block.content).properties.has(FULL_TEXT_PROPERTY));
+	}
+
 	/** Saves the full text as `<namespace>/Full text/<name>` and links it from the Highlight Page. */
 	async writeText(key: string, text: ItemText): Promise<void> {
 		await this.checkGraph();
-		const note = this.pages.get(key);
+		const id = idValue(key);
+		const note = this.pages.get(id);
 		if (!note) return;
-		let name = this.texts.get(key)?.name;
+		let name = this.texts.get(id)?.name;
 		if (!name) {
-			name = await this.newPageName(`${this.settings.folder}/${TEXT_FOLDER}`, note.name.split('/').pop() ?? note.name);
-			const properties = new Map([[TEXT_ID_PROPERTY, key]]);
-			if (text.url) properties.set('source', text.url);
-			await this.createPage(name, properties);
-			this.texts.set(key, { name });
+			const folder = `${this.settings.folder}/${TEXT_FOLDER}`;
+			const placed = await this.place(folder, note.name.split('/').pop() ?? note.name, TEXT_ID_PROPERTY, key);
+			name = placed.name;
+			if (!placed.adopt) {
+				const properties = new Map([[TEXT_ID_PROPERTY, id]]);
+				if (text.url) properties.set('source', text.url);
+				await this.createPage(name, TEXT_ID_PROPERTY, properties);
+			}
+			this.texts.set(id, { name });
 		}
-		for (const block of await pageBlocks(name)) {
-			if (splitBlock(block.content).properties.has(FULL_TEXT_PROPERTY)) await logseq.Editor.removeBlock(block.uuid);
-		}
-		const paragraphs = textBlocks(text.markdown);
-		if (paragraphs.length) {
-			const parent = await logseq.Editor.appendBlockInPage(name, joinBlock('Full text', new Map([[FULL_TEXT_PROPERTY, 'true']])));
+		const paragraphs = textBlocks(fullText(text, this.settings.server));
+		const plan = planFullText(await pageBlocks(name), paragraphs);
+		await this.checkGraph();
+		for (const uuid of plan.remove) await logseq.Editor.removeBlock(uuid);
+		for (const { uuid, content } of plan.release) await logseq.Editor.updateBlock(uuid, content);
+		if (plan.add) {
+			const parent = await logseq.Editor.appendBlockInPage(name, plan.add);
 			if (!parent) throw new Error(`Logseq did not add the text to "${name}".`);
 			await logseq.Editor.insertBatchBlock(parent.uuid, paragraphs.map((content) => ({ content })), { sibling: false });
 		}
-		const blocks = await pageBlocks(note.name);
-		const block = propertiesBlock(blocks);
+		const block = propertiesBlock(await pageBlocks(note.name), ID_PROPERTY);
 		if (block) {
 			const content = mergeBlock(block.content, splitBlock(block.content).body, new Map([['full-text', `[[${name}]]`]]), []);
 			await logseq.Editor.updateBlock(block.uuid, content);

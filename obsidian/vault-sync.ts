@@ -1,16 +1,20 @@
-import { TFile, TFolder, normalizePath, type App } from 'obsidian';
+import { TFile, TFolder, getFrontMatterInfo, normalizePath, parseYaml, type App } from 'obsidian';
 import type { Client } from '../core/client.ts';
 import {
 	ID_PROPERTY,
 	TEXT_ID_PROPERTY,
 	changedHighlights,
+	findSection,
 	frontMatterFor,
+	fullText,
 	managedSection,
 	replaceSection,
+	sectionBroken,
 	textSection,
 	updateNote
 } from '../core/markdown.ts';
-import { TEXT_FOLDER, cleanFolder, folderFor, freeName } from '../core/naming.ts';
+import { TEXT_FOLDER, cleanFolder, findIgnoringCase, folderFor, placeName } from '../core/naming.ts';
+import { record } from '../core/parse.ts';
 import type { NoteWriter, WriteOutcome } from '../core/sync.ts';
 import { OBSIDIAN_HIGHLIGHT_TEMPLATE, Renderer } from '../core/templates.ts';
 import type { ItemText, SyncedNote } from '../core/types.ts';
@@ -25,6 +29,9 @@ const IMAGE_TYPES: Record<string, string> = {
 	'image/webp': 'webp',
 	'image/gif': 'gif'
 };
+
+const brokenMessage = (file: TFile) =>
+	`"${file.basename}" has a ReadMeliora start marker but no end marker, so it was left alone. Put "%% readmeliora:end %%" back on its own line, or delete the start marker.`;
 
 /** Writes Highlight Notes into the vault. Made anew for each sync. */
 export class VaultWriter implements NoteWriter {
@@ -74,8 +81,16 @@ export class VaultWriter implements NoteWriter {
 
 	async write(note: SyncedNote): Promise<WriteOutcome> {
 		const { server } = this.settings;
-		const file = this.current(this.notesByKey, note.key);
-		const path = file?.path ?? (await this.newPath(folderFor(note, this.settings.folder, this.settings.typeFolders), this.renderer.name(note, server)));
+		let file = this.current(this.notesByKey, note.key);
+		let path = file?.path;
+		if (!path) {
+			const folder = folderFor(note, this.settings.folder, this.settings.typeFolders);
+			const placed = await this.place(folder, this.renderer.name(note, server), ID_PROPERTY, note.key);
+			path = placed.path;
+			file = placed.file;
+			if (file) this.notesByKey.set(note.key, file);
+		}
+		if (file && sectionBroken(await this.app.vault.read(file))) throw new Error(brokenMessage(file));
 		const images = await this.images(note, path);
 		const section = managedSection(note, server, images, this.renderer);
 
@@ -105,19 +120,25 @@ export class VaultWriter implements NoteWriter {
 		};
 	}
 
+	async hasText(key: string): Promise<boolean> {
+		const file = this.current(this.textsByKey, key);
+		return !!file && findSection(await this.app.vault.cachedRead(file)) !== null;
+	}
+
 	/** Saves the full text as `<folder>/Full text/<name>` and links it from the Highlight Note. */
 	async writeText(key: string, text: ItemText): Promise<void> {
 		const note = this.current(this.notesByKey, key);
 		if (!note) return;
-		const section = textSection(text.markdown);
+		const section = textSection(fullText(text, this.settings.server));
 		let file = this.current(this.textsByKey, key);
-		if (file) {
-			await this.app.vault.process(file, (content) => replaceSection(content, section));
-		} else {
-			const path = await this.newPath(`${cleanFolder(this.settings.folder)}/${TEXT_FOLDER}`, note.basename);
-			file = await this.app.vault.create(path, `${section}\n`);
+		if (!file) {
+			const folder = `${cleanFolder(this.settings.folder)}/${TEXT_FOLDER}`;
+			const placed = await this.place(folder, note.basename, TEXT_ID_PROPERTY, key);
+			file = placed.file ?? (await this.app.vault.create(placed.path, `${section}\n`));
 			this.textsByKey.set(key, file);
 		}
+		if (sectionBroken(await this.app.vault.read(file))) throw new Error(brokenMessage(file));
+		await this.app.vault.process(file, (content) => replaceSection(content, section));
 		await this.app.fileManager.processFrontMatter(file, (frontMatter: Record<string, unknown>) => {
 			frontMatter.title = text.title;
 			if (text.url) frontMatter.source = text.url;
@@ -129,20 +150,45 @@ export class VaultWriter implements NoteWriter {
 		});
 	}
 
-	private async ensureFolder(folder: string): Promise<void> {
-		const parts = folder.split('/');
-		for (let i = 1; i <= parts.length; i += 1) {
-			const path = parts.slice(0, i).join('/');
-			if (!(this.app.vault.getAbstractFileByPath(path) instanceof TFolder)) await this.app.vault.createFolder(path);
+	/** The folder, made if needed, using one that differs only in case. */
+	private async ensureFolder(path: string): Promise<TFolder> {
+		let folder = this.app.vault.getRoot();
+		for (const part of path.split('/')) {
+			let child = findIgnoringCase(folder.children, part);
+			if (!child) child = await this.app.vault.createFolder(folder.isRoot() ? part : `${folder.path}/${part}`);
+			if (!(child instanceof TFolder)) throw new Error(`"${child.path}" is a file, so the folder could not be made.`);
+			folder = child;
+		}
+		return folder;
+	}
+
+	/** The id in a file's front matter, read from the file: the metadata cache may not have it yet. */
+	private async idIn(file: TFile, property: string): Promise<unknown> {
+		const { frontmatter } = getFrontMatterInfo(await this.app.vault.read(file));
+		try {
+			return record(parseYaml(frontmatter) as unknown)[property];
+		} catch {
+			return null;
 		}
 	}
 
-	/** A free path for a new note in `folder`. */
-	private async newPath(folder: string, name: string): Promise<string> {
-		const clean = normalizePath(folder);
-		await this.ensureFolder(clean);
-		const free = await freeName(name, (candidate) => this.app.vault.getAbstractFileByPath(normalizePath(`${clean}/${candidate}.md`)) !== null);
-		return normalizePath(`${clean}/${free}.md`);
+	/** Where a note goes in `folder`: a free path, or the file already there with its id. */
+	private async place(
+		folderPath: string,
+		name: string,
+		property: string,
+		key: string
+	): Promise<{ path: string; file: TFile | null }> {
+		const folder = await this.ensureFolder(normalizePath(folderPath));
+		let found: TFile | null = null;
+		const placed = await placeName(name, async (candidate) => {
+			const entry = findIgnoringCase(folder.children, `${candidate}.md`);
+			if (!entry) return 'free';
+			if (!(entry instanceof TFile) || (await this.idIn(entry, property)) !== key) return 'taken';
+			found = entry;
+			return 'same';
+		});
+		return { path: normalizePath(`${folder.path}/${placed.name}.md`), file: found };
 	}
 
 	/**

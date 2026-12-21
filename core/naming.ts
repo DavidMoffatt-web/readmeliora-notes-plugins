@@ -47,10 +47,26 @@ export function folderFor(note: SyncedNote, base: string, typeFolders: boolean):
 	return sub ? `${folder}/${sub}` : folder;
 }
 
-/** `name`, or `name 2`, `name 3`…: the first that is not taken. */
-export async function freeName(name: string, taken: (candidate: string) => boolean | Promise<boolean>): Promise<string> {
+/** What is at a candidate name: nothing, the note being placed (by its id), or something else. */
+export type Occupant = 'free' | 'same' | 'taken';
+
+/**
+ * `name`, or `name 2`, `name 3`…: the first that is free, or that already holds this note, which is
+ * then adopted rather than made twice.
+ */
+export async function placeName(
+	name: string,
+	at: (candidate: string) => Occupant | Promise<Occupant>
+): Promise<{ name: string; adopt: boolean }> {
 	for (let n = 1; ; n += 1) {
 		const candidate = n === 1 ? name : `${name} ${n}`;
-		if (!(await taken(candidate))) return candidate;
+		const occupant = await at(candidate);
+		if (occupant !== 'taken') return { name: candidate, adopt: occupant === 'same' };
 	}
+}
+
+/** The entry whose name matches, ignoring case, as the file systems Obsidian runs on mostly do. */
+export function findIgnoringCase<T extends { name: string }>(entries: readonly T[], name: string): T | undefined {
+	const wanted = name.toLowerCase();
+	return entries.find((entry) => entry.name.toLowerCase() === wanted);
 }

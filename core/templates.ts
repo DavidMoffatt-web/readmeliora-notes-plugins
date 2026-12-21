@@ -59,6 +59,37 @@ export function highlightColor(color: string): string {
 	return COLORS.has(color) ? color : 'yellow';
 }
 
+// The default templates again in plain TypeScript, for where Nunjucks cannot run: it compiles with
+// `new Function`, which a Content Security Policy can forbid. A test holds the two to the same output.
+type Context = Record<string, unknown>;
+const string = (value: unknown) => String(value ?? '');
+const tagLine = (context: Context) => (Array.isArray(context.tags) && context.tags.length ? context.tags.join(', ') : '');
+const linkLine = ({ page, url }: Context) =>
+	`${page ? `Page ${string(page)} · ` : ''}${url ? `[Open in ReadMeliora](${string(url)})` : 'Highlight'}`;
+
+function plainObsidian(context: Context): string {
+	const { image, text, note, color, isScreenshot } = context;
+	let out = `> [!rm-${string(color)}] ${linkLine(context)}\n`;
+	if (image) out += `${quoteLines(`![[${string(image)}]]`)}\n`;
+	else if (text) out += `${quoteLines(string(text))}\n`;
+	else if (isScreenshot) out += '> (Screenshot not downloaded yet)\n';
+	if (note) out += `\n${string(note)}\n`;
+	const tags = tagLine(context);
+	if (tags) out += `\nTags: ${tags}\n`;
+	return out;
+}
+
+function plainLogseq(context: Context): string {
+	const { text, isScreenshot } = context;
+	let out = '';
+	if (text) out += `${quoteLines(string(text))}\n`;
+	else if (isScreenshot) out += '> (Screenshot: open it in ReadMeliora)\n';
+	out += `${linkLine(context)}\n`;
+	const tags = tagLine(context);
+	if (tags) out += `Tags: ${tags}\n`;
+	return out;
+}
+
 const environment = new nunjucks.Environment(null, { autoescape: false, trimBlocks: true, lstripBlocks: true });
 environment.addFilter('quote', (value: unknown) => quoteLines(String(value ?? '')));
 environment.addFilter('date', (value: unknown) => String(value ?? '').slice(0, 10));
@@ -116,13 +147,25 @@ export class Renderer {
 		};
 	}
 
-	private render(which: keyof Templates, context: Record<string, unknown>): string {
-		try {
-			return environment.renderString(this.templates[which], context).trimEnd();
-		} catch (cause) {
-			this.error ??= `The ${which} template has a mistake, so the default was used. ${cause instanceof Error ? cause.message : ''}`.trim();
-			return environment.renderString(this.defaults[which], context).trimEnd();
+	private render(which: keyof Templates, context: Context): string {
+		if (this.templates[which] !== this.defaults[which]) {
+			try {
+				return environment.renderString(this.templates[which], context).trimEnd();
+			} catch (cause) {
+				this.error ??= `The ${which} template has a mistake, so the default was used. ${cause instanceof Error ? cause.message : ''}`.trim();
+			}
 		}
+		try {
+			return environment.renderString(this.defaults[which], context).trimEnd();
+		} catch {
+			return this.plain(which, context).trimEnd();
+		}
+	}
+
+	private plain(which: keyof Templates, context: Context): string {
+		if (which === 'name') return string(context.title);
+		if (which === 'header') return '';
+		return this.defaults.highlight === LOGSEQ_HIGHLIGHT_TEMPLATE ? plainLogseq(context) : plainObsidian(context);
 	}
 
 	/** The file or page name for a new note, safe to use as one. */

@@ -4,9 +4,17 @@ import type { SettingSchemaDesc } from '@logseq/libs/dist/LSPlugin';
 import { labelList, type NoteFilter } from '../../core/filters.ts';
 import { cleanFolder } from '../../core/naming.ts';
 import { record } from '../../core/parse.ts';
-import { DEFAULT_SERVER, SYNC_INTERVALS, cleanServer } from '../../core/settings.ts';
+import {
+	DEFAULT_SERVER,
+	SYNC_INTERVALS,
+	cleanServer,
+	readFailed,
+	readPendingText,
+	readTexts,
+	templateSetting
+} from '../../core/settings.ts';
 import { DEFAULT_HEADER_TEMPLATE, DEFAULT_NAME_TEMPLATE, LOGSEQ_HIGHLIGHT_TEMPLATE, type Templates } from '../../core/templates.ts';
-import type { DeletedHighlights, PendingText } from '../../core/types.ts';
+import type { DeletedHighlights, FailedNote, PendingText, TextState } from '../../core/types.ts';
 
 export interface Settings {
 	server: string;
@@ -24,9 +32,13 @@ export interface GraphState {
 	/** Empty when the graph is not paired. */
 	deviceKey: string;
 	deviceName: string;
+	/** The server it paired with, which its Device Key is only ever sent to. */
+	server: string;
 	cursor: string;
 	lastSyncAt: string;
 	pendingText: PendingText[];
+	texts: TextState[];
+	failed: FailedNote[];
 }
 
 const INTERVAL_LABELS = SYNC_INTERVALS.map(([, label]) => label);
@@ -56,10 +68,10 @@ export const SCHEMA: SettingSchemaDesc[] = [
 	setting('onlyWithNotes', 'boolean', 'Only Items with notes', 'Leave out Items whose highlights have no notes. Run "Resync all" after a change.', false),
 	setting('fullText', 'boolean', 'Full article text', 'Also save the whole text under "Full text", for new pages and on resync.', false),
 	setting('dailyNote', 'boolean', "Add syncs to today's journal", 'One line linking the pages that changed.', false),
-	setting('nameTemplate', 'string', 'Page name template', 'Nunjucks (Jinja2 syntax). Variables are listed in the README.', DEFAULT_NAME_TEMPLATE),
-	setting('headerTemplate', 'string', 'Header template', 'A block at the top of the page.', DEFAULT_HEADER_TEMPLATE, { inputAs: 'textarea' }),
-	setting('highlightTemplate', 'string', 'Highlight template', 'Each highlight block. The note goes in a block under it.', LOGSEQ_HIGHLIGHT_TEMPLATE, { inputAs: 'textarea' }),
-	setting('server', 'string', 'ReadMeliora address', 'Only change this to pair with a test server.', DEFAULT_SERVER)
+	setting('nameTemplate', 'string', 'Page name template', `Empty uses the default, ${DEFAULT_NAME_TEMPLATE}. Nunjucks (Jinja2 syntax); variables are listed in the README.`, ''),
+	setting('headerTemplate', 'string', 'Header template', 'A block at the top of the page. Empty uses the default, which is none.', '', { inputAs: 'textarea' }),
+	setting('highlightTemplate', 'string', 'Highlight template', 'Each highlight block; the note goes in a block under it. Empty uses the default, shown in the README.', '', { inputAs: 'textarea' }),
+	setting('server', 'string', 'ReadMeliora address', 'Only change this to pair with a test server. A paired graph keeps the address it paired with.', DEFAULT_SERVER)
 ];
 
 const text = (value: unknown, fallback = ''): string => (typeof value === 'string' ? value : fallback);
@@ -76,9 +88,9 @@ export function readSettings(): Settings {
 		fullText: stored.fullText === true,
 		dailyNote: stored.dailyNote === true,
 		templates: {
-			name: text(stored.nameTemplate),
-			header: text(stored.headerTemplate),
-			highlight: text(stored.highlightTemplate)
+			name: templateSetting(stored.nameTemplate, DEFAULT_NAME_TEMPLATE),
+			header: templateSetting(stored.headerTemplate, DEFAULT_HEADER_TEMPLATE),
+			highlight: templateSetting(stored.highlightTemplate, LOGSEQ_HIGHLIGHT_TEMPLATE)
 		}
 	};
 }
@@ -90,13 +102,15 @@ export function graphState(graph: string): GraphState {
 	let state = graphs.get(graph);
 	if (!state) {
 		const stored = record(record(record(logseq.settings).graphs)[graph]);
-		const pending = Array.isArray(stored.pendingText) ? stored.pendingText.map(record) : [];
 		state = {
 			deviceKey: text(stored.deviceKey),
 			deviceName: text(stored.deviceName),
+			server: text(stored.server),
 			cursor: text(stored.cursor),
 			lastSyncAt: text(stored.lastSyncAt),
-			pendingText: pending.map((entry) => ({ key: text(entry.key), path: text(entry.path) })).filter((entry) => entry.key && entry.path)
+			pendingText: readPendingText(stored.pendingText),
+			texts: readTexts(stored.texts),
+			failed: readFailed(stored.failed)
 		};
 		graphs.set(graph, state);
 	}
@@ -106,4 +120,13 @@ export function graphState(graph: string): GraphState {
 export function saveGraphState(graph: string, changes: Partial<GraphState>): void {
 	const state = Object.assign(graphState(graph), changes);
 	logseq.updateSettings({ graphs: { [graph]: { ...state } } });
+}
+
+/** The settings with the server the graph paired with, which editing the address does not change. */
+export function graphSettings(graph: string): Settings {
+	const settings = readSettings();
+	const { server, deviceKey } = graphState(graph);
+	if (server) return { ...settings, server };
+	if (deviceKey) saveGraphState(graph, { server: settings.server });
+	return settings;
 }
