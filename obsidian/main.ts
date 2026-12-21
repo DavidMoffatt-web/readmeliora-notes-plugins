@@ -34,6 +34,7 @@ export default class ReadMelioraPlugin extends Plugin {
 		await this.loadSettings();
 		this.settingTab = new ReadMelioraSettingTab(this.app, this);
 		this.addSettingTab(this.settingTab);
+		this.addRibbonIcon('refresh-cw', 'Sync ReadMeliora now', () => void this.sync({ quiet: false }));
 		this.addCommand({
 			id: 'sync-now',
 			name: 'Sync now',
