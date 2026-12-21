@@ -68,4 +68,4 @@ _Avoid_: Bullet, entry
 
 ## Authorship
 
-This project is written and maintained by David Moffatt, and is presented as David Moffatt's work alone. Nothing in the repository or its history credits any other author, tool or generator: no co-author or sign-off trailers, session links or "generated with" lines in commits, pull requests or releases, and no such notes in code comments, docs, the manifest or release notes. Commits are authored as David Moffatt <172132296+DavidMoffatt-web@users.noreply.github.com>.
+This project is written and maintained by David Moffatt, and is presented as David Moffatt's work alone. Nothing in the repository or its history credits any other author, tool or generator: no co-author or sign-off trailers, session links or "generated with" lines in commits, pull requests or releases, and no such notes in code comments, docs, the manifest or release notes. Commits are authored as David Moffatt <172132296+DavidMoffatt-web@users.noreply.github.com> (GitHub's private address, so the repository can be public).
