@@ -3,7 +3,7 @@ import { ApiError, createClient } from '../core/client.ts';
 import { ID_PROPERTY, TEXT_ID_PROPERTY } from '../core/markdown.ts';
 import { waitFor } from '../core/ready.ts';
 import { dailyLine, failureLine, summary } from '../core/summary.ts';
-import { runSync } from '../core/sync.ts';
+import { pairingGuard, runSync } from '../core/sync.ts';
 import { appendToDailyNote } from './daily-note.ts';
 import { obsidianHttp } from './http.ts';
 import { DEFAULT_SETTINGS, readSettings, type ReadMelioraSettings } from './settings.ts';
@@ -24,6 +24,8 @@ export default class ReadMelioraPlugin extends Plugin {
 	disconnected = false;
 	private syncTimer: number | null = null;
 	private syncing = false;
+	/** Paired again during a sync, so the new pairing is synced next. */
+	private followUp = false;
 	/** Resolves once Obsidian has read the vault's properties, which finding notes by id needs. */
 	private indexed: Promise<void> = Promise.resolve();
 	private settingTab: ReadMelioraSettingTab | null = null;
@@ -132,7 +134,8 @@ export default class ReadMelioraPlugin extends Plugin {
 		this.settings.failed = [];
 		this.disconnected = false;
 		await this.saveSettings();
-		void this.sync({ quiet: false });
+		if (this.syncing) this.followUp = true;
+		else void this.sync({ quiet: false });
 	}
 
 	/** Unpairs from the vault's side. Notes stay; syncing stops. */
@@ -167,6 +170,8 @@ export default class ReadMelioraPlugin extends Plugin {
 		}
 		this.syncing = true;
 		const progress = quiet ? null : new Notice('ReadMeliora: syncing…', 0);
+		// The pairing this run works for.
+		let key = this.settings.deviceKey;
 		try {
 			await this.indexed;
 			// "Resync all" starts over, and stays started over if it is interrupted.
@@ -175,8 +180,11 @@ export default class ReadMelioraPlugin extends Plugin {
 				this.settings.failed = [];
 				await this.saveSettings();
 			}
+			key = this.settings.deviceKey;
+			if (!key) return;
+			const stillPaired = pairingGuard(key, () => this.settings.deviceKey);
 			const client = this.client();
-			const writer = new VaultWriter(this.app, client, this.settings);
+			const writer = new VaultWriter(this.app, client, this.settings, stillPaired);
 			const result = await runSync({
 				client,
 				writer,
@@ -188,7 +196,9 @@ export default class ReadMelioraPlugin extends Plugin {
 				fullText: this.settings.fullText,
 				refetchText: resync,
 				only,
+				manual: !quiet,
 				save: async (progress) => {
+					stillPaired();
 					Object.assign(this.settings, progress);
 					await this.saveSettings();
 				}
@@ -201,12 +211,15 @@ export default class ReadMelioraPlugin extends Plugin {
 				new Notice(result.found ? 'ReadMeliora: note resynced.' : 'ReadMeliora: this note has no highlights in ReadMeliora now.');
 				return;
 			}
+			stillPaired();
 			this.settings.lastSyncAt = new Date().toISOString();
 			await this.saveSettings();
 			await this.noteInDaily(dailyLine(result));
 			if (!quiet || result.created) new Notice(`ReadMeliora: ${summary(result)}`);
 		} catch (cause) {
-			if (cause instanceof ApiError && cause.status === 401) {
+			if (this.settings.deviceKey !== key) {
+				// Unpaired or paired again meanwhile: nothing this run met is about the pairing there is now.
+			} else if (cause instanceof ApiError && cause.status === 401) {
 				// Revoked under Settings › Devices. The notes stay; pairing again picks them back up.
 				this.disconnected = true;
 				await this.forgetDevice();
@@ -219,6 +232,10 @@ export default class ReadMelioraPlugin extends Plugin {
 			progress?.hide();
 			this.syncing = false;
 			this.settingTab?.refresh();
+			if (this.followUp) {
+				this.followUp = false;
+				void this.sync({ quiet: true });
+			}
 		}
 	}
 

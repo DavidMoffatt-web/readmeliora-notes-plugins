@@ -5,7 +5,7 @@ import { ID_PROPERTY, TEXT_ID_PROPERTY } from '../../core/markdown.ts';
 import { record } from '../../core/parse.ts';
 import { waitFor } from '../../core/ready.ts';
 import { dailyLine, failureLine, summary } from '../../core/summary.ts';
-import { StopSync, runSync } from '../../core/sync.ts';
+import { StopSync, pairingGuard, runSync } from '../../core/sync.ts';
 import { GraphWriter, currentGraph, findPages, pageBlocks } from './graph-writer.ts';
 import { fetchHttp } from './http.ts';
 import { appendToJournal } from './journal.ts';
@@ -18,7 +18,7 @@ let syncing = false;
 let pairing = false;
 let timer: number | null = null;
 let resetAsked: ResetAsked | null = null;
-/** The graph changed during a sync, so the new one is synced next. */
+/** The graph changed, or one was paired, during a sync, so it is synced next. */
 let followUp = false;
 /** Resolves once the open graph can be searched for its pages. */
 let settled: Promise<void> = Promise.resolve();
@@ -54,6 +54,9 @@ async function sync({ quiet, resync = false, only }: SyncRequest): Promise<void>
 	}
 	syncing = true;
 	let graph: string | null = null;
+	/** The pairing this run works for. */
+	let key = '';
+	const repaired = () => graph !== null && graphState(graph).deviceKey !== key;
 	try {
 		await settled;
 		graph = await currentGraph();
@@ -63,11 +66,13 @@ async function sync({ quiet, resync = false, only }: SyncRequest): Promise<void>
 			return;
 		}
 		const here = graph;
+		key = state.deviceKey;
+		const stillPaired = pairingGuard(key, () => graphState(here).deviceKey);
 		if (!quiet) message('syncing…');
 		const settings = graphSettings(here);
 		if (resync && !only) saveGraphState(here, { cursor: '', failed: [] });
-		const client = createClient(fetchHttp, settings.server, state.deviceKey);
-		const writer = await GraphWriter.open(settings, here);
+		const client = createClient(fetchHttp, settings.server, key);
+		const writer = await GraphWriter.open(settings, here, stillPaired);
 		const result = await runSync({
 			client,
 			writer,
@@ -79,7 +84,11 @@ async function sync({ quiet, resync = false, only }: SyncRequest): Promise<void>
 			fullText: settings.fullText,
 			refetchText: resync,
 			only,
-			save: async (progress) => saveGraphState(here, progress)
+			manual: !quiet,
+			save: async (progress) => {
+				stillPaired();
+				saveGraphState(here, progress);
+			}
 		});
 		if (writer.renderer.error) message(writer.renderer.error, 'warning');
 		const failures = failureLine(result);
@@ -88,6 +97,7 @@ async function sync({ quiet, resync = false, only }: SyncRequest): Promise<void>
 			if (!failures) message(result.found ? 'page resynced.' : 'this page has no highlights in ReadMeliora now.');
 			return;
 		}
+		stillPaired();
 		saveGraphState(here, { lastSyncAt: new Date().toISOString() });
 		const line = dailyLine(result);
 		if (settings.dailyNote && line && (await currentGraph()) === here) {
@@ -96,7 +106,9 @@ async function sync({ quiet, resync = false, only }: SyncRequest): Promise<void>
 		}
 		if (!quiet || result.created) message(summary(result));
 	} catch (cause) {
-		if (graph && cause instanceof ApiError && cause.status === 401) {
+		if (repaired()) {
+			// Unpaired or paired again meanwhile: nothing this run met is about the pairing there is now.
+		} else if (graph && cause instanceof ApiError && cause.status === 401) {
 			// Revoked under Settings › Devices. The pages stay; pairing again picks them back up.
 			saveGraphState(graph, forgotten());
 			message('this graph was disconnected. Pair it again in the plugin settings to keep syncing.', 'warning');
@@ -123,7 +135,8 @@ async function pair(code: string): Promise<void> {
 		saveGraphState(graph.url, { ...forgotten(), deviceKey, deviceName: device.name, server, lastSyncAt: '' });
 		logseq.updateSettings({ pairingCode: '' });
 		message('paired. Syncing your highlights…');
-		void sync({ quiet: false });
+		if (syncing) followUp = true;
+		else void sync({ quiet: false });
 	} catch (cause) {
 		message(`pairing failed. ${reason(cause)}`.trim(), 'error');
 	} finally {

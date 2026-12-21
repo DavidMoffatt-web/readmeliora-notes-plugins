@@ -15,10 +15,11 @@
 	"author": "David Moffatt",
 	"devDependencies": {
 		"@types/node": "^22.20.5",
+		"@types/nunjucks": "^3.2.6",
 		"esbuild": "^0.28.2",
+		"mldoc": "^1.5.7",
 		"obsidian": "^1.14.4",
-		"typescript": "^5.9.3",
-		"@types/nunjucks": "^3.2.6"
+		"typescript": "^5.9.3"
 	},
 	"license": "MIT",
 	"workspaces": [

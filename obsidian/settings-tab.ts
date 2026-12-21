@@ -15,9 +15,13 @@ export class ReadMelioraSettingTab extends PluginSettingTab {
 		this.plugin = plugin;
 	}
 
-	/** Redraws the tab if it is open, e.g. after a sync. */
+	/** Redraws the tab if it is open, e.g. after a sync, unless the user is typing in it. */
 	refresh(): void {
-		if (this.containerEl.isShown()) this.display();
+		if (!this.containerEl.isShown()) return;
+		// Redrawing would take the field, and the focus, from under them.
+		const focused = this.containerEl.ownerDocument.activeElement;
+		if (focused && this.containerEl.contains(focused) && focused.matches('input, textarea, select')) return;
+		this.display();
 	}
 
 	private connected(containerEl: HTMLElement): void {

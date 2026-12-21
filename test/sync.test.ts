@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ApiError, type Client } from '../core/client.ts';
-import { StopSync, runSync, type NoteWriter, type Progress, type SyncOptions } from '../core/sync.ts';
+import { idValue, keysForId } from '../core/logseq.ts';
+import { readFailed } from '../core/settings.ts';
+import {
+	RETRY_AFTER_MS,
+	StopSync,
+	pairingGuard,
+	retryDue,
+	runSync,
+	type NoteWriter,
+	type Progress,
+	type SyncOptions
+} from '../core/sync.ts';
 import type { SyncedNote } from '../core/types.ts';
 import { note } from './fixtures.ts';
 
@@ -14,7 +25,12 @@ function setup(pages: SyncedNote[][], changes: Partial<SyncOptions> = {}, existi
 	const saved: Progress[] = [];
 	const cursors: string[] = [];
 	const known = new Set(existing);
+	const asked: string[] = [];
 	const client = {
+		note: async (key: string) => {
+			asked.push(key);
+			return pages.flat().find((n) => n.key === key) ?? null;
+		},
 		highlights: async (cursor: string) => {
 			cursors.push(cursor);
 			const index = cursors.length - 1;
@@ -48,7 +64,7 @@ function setup(pages: SyncedNote[][], changes: Partial<SyncOptions> = {}, existi
 			save: async (progress) => void saved.push(progress),
 			...changes
 		});
-	return { run, written, texts, saved, cursors };
+	return { run, written, texts, saved, cursors, asked };
 }
 
 test('pages are written and the cursor saved after each', async () => {
@@ -71,14 +87,23 @@ test('the filter stops new notes but not updates to existing ones', async () => 
 	assert.deepEqual(later.written, ['item:a', 'item:b']);
 });
 
-test('one note is resynced from the start without saving progress', async () => {
-	const s = setup([[a], [b]], { only: 'item:b', fullText: true, refetchText: true }, ['item:a', 'item:b']);
+test('one note is resynced on its own, its text saved and the cursor left alone', async () => {
+	const queued = { key: 'item:a', path: '/api/sync/items/a/text' };
+	const changes = { only: 'item:b', fullText: true, refetchText: true, pendingText: [queued] };
+	const s = setup([[a], [b]], changes, ['item:a', 'item:b']);
 	const result = await s.run();
-	assert.deepEqual(s.cursors, ['', 'c1']);
+	assert.deepEqual([s.cursors, s.asked], [[], ['item:b']]);
 	assert.deepEqual(s.written, ['item:b']);
 	assert.deepEqual(s.texts, ['item:b']);
-	assert.deepEqual(s.saved, []);
+	const last = s.saved.at(-1);
+	assert.equal(last?.cursor, 'start');
+	assert.deepEqual(last?.pendingText, [queued]);
+	assert.deepEqual(last?.texts.map((t) => t.key), ['item:b']);
 	assert.ok(result.found);
+
+	const off = setup([[b]], { only: 'item:b', pendingText: [queued] }, ['item:b']);
+	await off.run();
+	assert.deepEqual(off.saved.at(-1)?.pendingText, [queued]);
 });
 
 test('full text is fetched for new notes only, or again on resync', async () => {
@@ -114,6 +139,8 @@ function feed(notes: Record<string, SyncedNote[]>) {
 		broken: new Set<string>(),
 		textErrors: {} as Record<string, number>,
 		asked: [] as string[],
+		notesAsked: [] as string[],
+		noteError: null as number | null,
 		etags: [] as string[],
 		written: [] as string[],
 		texts: new Set<string>(),
@@ -121,9 +148,15 @@ function feed(notes: Record<string, SyncedNote[]>) {
 	};
 	const order = Object.keys(notes);
 	const client = {
+		note: async (key: string) => {
+			state.notesAsked.push(key);
+			if (state.noteError !== null) throw new ApiError('no', state.noteError);
+			return Object.values(notes).flat().find((n) => n.key === key) ?? null;
+		},
 		highlights: async (cursor: string) => {
 			state.asked.push(cursor);
-			const index = Math.max(0, order.indexOf(cursor));
+			const index = cursor ? order.indexOf(cursor) : 0;
+			if (index < 0) return { full: false, hasMore: false, cursor, notes: [] };
 			return { full: false, hasMore: index < order.length - 1, cursor: order[index + 1] ?? 'end', notes: notes[order[index]] };
 		},
 		itemText: async (path: string, etag = '') => {
@@ -161,6 +194,8 @@ function feed(notes: Record<string, SyncedNote[]>) {
 	return { state, run, progress: () => progress };
 }
 
+const tries = (f: ReturnType<typeof feed>) => f.progress().failed.map((entry) => [entry.key, entry.tries]);
+
 const writerFor = (f: ReturnType<typeof feed>): NoteWriter => ({
 	exists: () => false,
 	write: async (n) => ({ status: 'updated', link: n.key, highlights: 1 }),
@@ -168,31 +203,96 @@ const writerFor = (f: ReturnType<typeof feed>): NoteWriter => ({
 	hasText: (key) => f.state.texts.has(key)
 });
 
-test('one bad note does not stop the others, and is tried again', async () => {
+test('a note that always fails does not stop later changes, and the feed is never rewound', async () => {
 	const c = note({ key: 'item:c' });
-	const f = feed({ p1: [a], p2: [b, c], end: [] });
+	const feeds: Record<string, SyncedNote[]> = { p1: [a], p2: [b, c] };
+	const f = feed(feeds);
 	f.state.broken.add('item:b');
 	const first = await f.run();
 	assert.deepEqual(f.state.written, ['item:a', 'item:c']);
 	assert.deepEqual([first.failed, first.newFailures, first.failure], [1, 1, 'bad item:b']);
-	assert.deepEqual(f.progress().failed, [{ key: 'item:b', since: 'p2' }]);
+	assert.deepEqual(tries(f), [['item:b', 1]]);
+	// Sent by the feed, so not asked for again.
+	assert.deepEqual(f.state.notesAsked, []);
 	assert.equal(f.progress().cursor, 'end');
 
 	const second = await f.run();
 	assert.deepEqual([second.failed, second.newFailures], [1, 0]);
-	assert.equal(f.state.asked.at(-2), 'p2');
+	await f.run();
+	assert.deepEqual(tries(f), [['item:b', 3]]);
+	assert.deepEqual(f.state.asked, ['p1', 'p2', 'end', 'end']);
+
+	// Three tries, then daily: this one waits.
+	const waiting = await f.run();
+	assert.deepEqual([waiting.failed, f.state.notesAsked.length], [0, 2]);
+	assert.deepEqual(tries(f), [['item:b', 3]]);
+	await f.run({ manual: true });
+	assert.deepEqual(tries(f), [['item:b', 4]]);
+	const yesterday = new Date(Date.now() - RETRY_AFTER_MS - 1000).toISOString();
+	await f.run({ failed: [{ key: 'item:b', tries: 4, triedAt: yesterday }] });
+	assert.deepEqual(tries(f), [['item:b', 5]]);
 
 	f.state.broken.clear();
-	const third = await f.run();
-	assert.equal(third.failed, 0);
+	const fixed = await f.run({ manual: true });
+	assert.equal(fixed.failed, 0);
 	assert.ok(f.state.written.includes('item:b'));
 	assert.deepEqual(f.progress().failed, []);
 });
 
 test('a failed note that is gone from ReadMeliora is forgotten', async () => {
-	const f = feed({ p1: [], end: [] });
-	await f.run({ failed: [{ key: 'item:gone', since: 'p1' }] });
+	const f = feed({ p1: [] });
+	await f.run({ failed: [{ key: 'item:gone', tries: 1, triedAt: '' }] });
 	assert.deepEqual(f.progress().failed, []);
+});
+
+test('being offline or over the allowance stops retrying without counting a try', async () => {
+	const failed = ['item:a', 'item:b'].map((key) => ({ key, tries: 1, triedAt: '' }));
+	for (const status of [0, 429, 500]) {
+		const f = feed({ p1: [a, b] });
+		f.state.noteError = status;
+		await f.run({ cursor: 'end', failed });
+		const counted = status === 500;
+		assert.equal(f.state.notesAsked.length, counted ? 2 : 1);
+		assert.deepEqual(tries(f), [['item:a', counted ? 2 : 1], ['item:b', counted ? 2 : 1]]);
+	}
+	const revoked = feed({ p1: [a] });
+	revoked.state.noteError = 401;
+	await assert.rejects(revoked.run({ cursor: 'end', failed }));
+});
+
+test('failed notes stored by 0.3.0 are due at once', () => {
+	const [entry] = readFailed([{ key: 'k', since: 'c' }]);
+	assert.deepEqual(entry, { key: 'k', tries: 0, triedAt: '' });
+	assert.ok(retryDue(entry, false, Date.now()));
+	assert.ok(retryDue({ key: 'k', tries: 9, triedAt: 'junk' }, false, Date.now()));
+});
+
+test('full texts are saved every ten, and when the sync stops', async () => {
+	const many = Array.from({ length: 23 }, (_, i) => note({ key: `item:${i}`, textPath: `/api/t/${i}` }));
+	const f = feed({ p1: many });
+	const counts: number[] = [];
+	await f.run({ fullText: true, save: async (progress) => void counts.push(progress.texts.length) });
+	assert.deepEqual(counts, [0, 10, 20, 23]);
+
+	const stopped = feed({ p1: many });
+	stopped.state.textErrors['/api/t/5'] = 401;
+	const saved: Progress[] = [];
+	await assert.rejects(stopped.run({ fullText: true, save: async (progress) => void saved.push(progress) }));
+	assert.equal(saved.at(-1)?.texts.length, 5);
+});
+
+test('pairing again during a sync stops its writes and its saves', async () => {
+	let key = 'old';
+	const stillPaired = pairingGuard('old', () => key);
+	const saved: string[] = [];
+	const f = feed({ p1: [a], p2: [b] });
+	const save = async (progress: Progress) => {
+		stillPaired();
+		saved.push(progress.cursor);
+		key = 'new';
+	};
+	await assert.rejects(f.run({ save }), StopSync);
+	assert.deepEqual(saved, ['p2']);
 });
 
 test('a graph switch or revoked key still stops everything', async () => {
@@ -272,14 +372,16 @@ test('resync asks by ETag, and not at all for the version already saved', async 
 	assert.ok(old.state.texts.has('item:a'));
 });
 
-test('only matches the key as the notes app holds it', async () => {
+test('only asks for the real key behind the one the notes app holds', async () => {
 	const f = feed({ p1: [note({ key: 'a\nb' })] });
 	const writer: NoteWriter = {
 		exists: () => true,
 		write: async () => ({ status: 'updated', link: 'x', highlights: 0 }),
 		writeText: async () => {},
 		hasText: () => false,
-		idFor: (key) => key.replace('\n', '\\n')
+		keysFor: keysForId
 	};
-	assert.ok((await f.run({ writer, only: 'a\\nb' })).found);
+	assert.ok((await f.run({ writer, only: idValue('a\nb') })).found);
+	assert.deepEqual(f.state.notesAsked, ['a\nb']);
+	assert.deepEqual(f.state.asked, []);
 });

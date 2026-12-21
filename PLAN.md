@@ -20,6 +20,7 @@ Terms follow `CONTEXT.md`. Server changes live in the ReadMeliora repo, whose `d
 - One-way, ReadMeliora → notes app.
 - On open, every 30 minutes (5 minutes to 5 hours, or off), and on "Sync now".
 - A "changes since cursor" feed returns changed Items with their full Highlight lists.
+- A note that cannot be written is asked for by itself (`?note=`) after the feed, never by rewinding the feed: three tries, then once a day, or on Sync now.
 - Filters (Labels, only Items with notes) are applied by the plugin and only decide which notes are made.
 
 ## Notes

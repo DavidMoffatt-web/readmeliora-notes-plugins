@@ -94,8 +94,8 @@ test('a new page gets one block per highlight, the note under it', async () => {
 	const page = new Page();
 	const ops = await page.sync(of(h('a', { note: 'mine', color: 'blue' }), h('b'), h('c')));
 	assert.deepEqual(page.ids(), ['a', 'b', 'c']);
-	assert.equal(page.blocks[0].content, '> Text a\nHighlight\nreadmeliora-highlight:: a\nbackground-color:: blue');
-	assert.equal(page.blocks[0].children[0].content, 'mine\nreadmeliora-note:: a');
+	assert.equal(page.blocks[0].content, 'readmeliora-highlight:: a\nbackground-color:: blue\n> Text a\n\nHighlight');
+	assert.equal(page.blocks[0].children[0].content, 'readmeliora-note:: a\nmine');
 	assert.equal(changedCount(ops), 3);
 	assert.deepEqual(await page.sync(of(h('a', { note: 'mine', color: 'blue' }), h('b'), h('c'))), []);
 });
@@ -117,7 +117,7 @@ test('updates are made in place, keeping id:: and the user’s own blocks', asyn
 	const ops = await page.sync(of(h('a', { excerpt: 'Changed', note: 'two' })));
 	assert.equal(changedCount(ops), 1);
 	assert.equal(page.blocks[0].uuid, block.uuid);
-	assert.match(block.content, /> Changed[\s\S]*id:: 1234/);
+	assert.match(block.content, /id:: 1234[\s\S]*> Changed/);
 	assert.deepEqual(block.children.map((c) => splitBlock(c.content).body), ['two', 'my own child']);
 	assert.equal(page.blocks[1].content, 'my own block');
 	await page.sync(of(h('a', { excerpt: 'Changed' })));
@@ -153,7 +153,7 @@ test('the header block holds notices above the highlights, and goes when not nee
 	const page = new Page();
 	await page.sync(of(h('a')));
 	await page.sync(note({ removed: true, highlights: [h('a')] }));
-	assert.match(page.blocks[0].content, /no longer in ReadMeliora[\s\S]*readmeliora-header:: true/);
+	assert.match(page.blocks[0].content, /readmeliora-header:: true[\s\S]*no longer in ReadMeliora/);
 	await page.sync(of(h('a')));
 	assert.deepEqual(page.ids(), ['a']);
 });
@@ -185,7 +185,7 @@ test('page properties', () => {
 	assert.match(next, /full-text:: \[\[x\]\]/);
 	assert.doesNotMatch(next, /cover/);
 	assert.equal(updatedProperties(next, pageProperties(note(), SERVER)), null);
-	assert.equal(mergeBlock('a\nid:: 1', 'b', new Map(), []), 'b\nid:: 1');
+	assert.equal(mergeBlock('a\nid:: 1', 'b', new Map(), []), 'id:: 1\nb');
 });
 
 test('pages are found by id whatever their name', () => {

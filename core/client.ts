@@ -1,6 +1,6 @@
 // The ReadMeliora API, over whatever HTTP function the notes app offers.
 import { apiPath, parseItemText, parseLabels, parsePairing, parseSyncPage, record } from './parse.ts';
-import type { ItemText, Label, PairedDevice, SyncPage } from './types.ts';
+import type { ItemText, Label, PairedDevice, SyncPage, SyncedNote } from './types.ts';
 
 export interface HttpRequest {
 	url: string;
@@ -22,6 +22,21 @@ export type Http = (request: HttpRequest) => Promise<HttpResponse>;
 
 export type Model = 'obsidian' | 'logseq';
 
+/** How long a request may take; a hung one would otherwise leave the sync running until restart. */
+export const TIMEOUT_MS = 2 * 60 * 1000;
+
+async function withTimeout<T>(work: Promise<T>): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new Error('Timed out.')), TIMEOUT_MS);
+	});
+	try {
+		return await Promise.race([work, late]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 export class ApiError extends Error {
 	readonly status: number;
 
@@ -42,12 +57,14 @@ export function createClient(http: Http, server: string, key = '') {
 		if (init.body !== undefined) headers['content-type'] = 'application/json';
 		let response: HttpResponse;
 		try {
-			response = await http({
-				url: server + path,
-				method: init.method ?? 'GET',
-				headers,
-				body: init.body === undefined ? undefined : JSON.stringify(init.body)
-			});
+			response = await withTimeout(
+				http({
+					url: server + path,
+					method: init.method ?? 'GET',
+					headers,
+					body: init.body === undefined ? undefined : JSON.stringify(init.body)
+				})
+			);
 		} catch {
 			throw new ApiError(`Could not reach ${server}. Check your connection.`, 0);
 		}
@@ -78,6 +95,11 @@ export function createClient(http: Http, server: string, key = '') {
 		async highlights(cursor: string): Promise<SyncPage> {
 			const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
 			return parseSyncPage((await call(`/api/sync/highlights${query}`)).json);
+		},
+		/** One note as it is now, or null when ReadMeliora has nothing for this key. */
+		async note(key: string): Promise<SyncedNote | null> {
+			const response = await call(`/api/sync/highlights?note=${encodeURIComponent(key)}`);
+			return parseSyncPage(response.json).notes.find((note) => note.key === key) ?? null;
 		},
 		async labels(): Promise<Label[]> {
 			return parseLabels((await call('/api/labels')).json);

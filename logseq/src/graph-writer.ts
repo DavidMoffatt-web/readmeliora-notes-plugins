@@ -8,6 +8,7 @@ import {
 	desiredPage,
 	idValue,
 	joinBlock,
+	keysForId,
 	mergeBlock,
 	pageIndex,
 	ownsPage,
@@ -68,11 +69,20 @@ function pageEditor(page: string): PageEditor {
 export class GraphWriter implements NoteWriter {
 	private readonly settings: Settings;
 	private readonly graph: string;
+	/** Throws when nothing more may be written. */
+	private readonly check: () => void;
 	private readonly pages: Map<string, PageRef>;
 	private readonly texts: Map<string, PageRef>;
 	readonly renderer: Renderer;
 
-	private constructor(settings: Settings, graph: string, pages: Map<string, PageRef>, texts: Map<string, PageRef>) {
+	private constructor(
+		settings: Settings,
+		graph: string,
+		pages: Map<string, PageRef>,
+		texts: Map<string, PageRef>,
+		check: () => void
+	) {
+		this.check = check;
 		this.settings = settings;
 		this.graph = graph;
 		this.pages = pages;
@@ -81,17 +91,18 @@ export class GraphWriter implements NoteWriter {
 	}
 
 	/** Finds the graph's pages by their ReadMeliora id, whatever they are called now. */
-	static async open(settings: Settings, graph: string): Promise<GraphWriter> {
-		return new GraphWriter(settings, graph, await findPages(ID_PROPERTY), await findPages(TEXT_ID_PROPERTY));
+	static async open(settings: Settings, graph: string, check: () => void): Promise<GraphWriter> {
+		return new GraphWriter(settings, graph, await findPages(ID_PROPERTY), await findPages(TEXT_ID_PROPERTY), check);
 	}
 
-	/** The user may switch graphs mid-sync; writing must stop then. */
+	/** The user may switch graphs, unpair or pair again mid-sync; writing must stop then. */
 	private async checkGraph(): Promise<void> {
+		this.check();
 		if ((await currentGraph()) !== this.graph) throw new StopSync('The graph was changed during the sync.');
 	}
 
-	idFor(key: string): string {
-		return idValue(key);
+	keysFor(id: string): string[] {
+		return keysForId(id);
 	}
 
 	exists(key: string): boolean {

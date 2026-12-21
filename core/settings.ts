@@ -45,6 +45,11 @@ export function readTexts(value: unknown): TextState[] {
 
 export function readFailed(value: unknown): FailedNote[] {
 	return entries(value)
-		.map((entry) => ({ key: text(entry.key), since: text(entry.since) }))
+		.map((entry) => ({
+			key: text(entry.key),
+			// 0.3.0 entries held a cursor instead, so they are due at once.
+			tries: typeof entry.tries === 'number' ? entry.tries : 0,
+			triedAt: text(entry.triedAt)
+		}))
 		.filter((entry) => entry.key);
 }

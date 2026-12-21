@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ApiError, createClient, type HttpRequest, type HttpResponse } from '../core/client.ts';
+import { ApiError, TIMEOUT_MS, createClient, type HttpRequest, type HttpResponse } from '../core/client.ts';
 import { labelList, matchesFilter } from '../core/filters.ts';
 import { formatJournalDate, journalDay } from '../core/journal.ts';
 import { cleanFolder, fileNameFor, findIgnoringCase, folderFor, placeName } from '../core/naming.ts';
@@ -15,6 +15,11 @@ test('file names', () => {
 	assert.equal(fileNameFor('..[A] #1: b|c'), 'A 1 b c');
 	assert.equal(fileNameFor('???'), 'Untitled');
 	assert.equal(fileNameFor('x'.repeat(200)).length, 100);
+	// Three bytes each: the byte limit comes first.
+	assert.equal(fileNameFor('\u6f22'.repeat(100)), '\u6f22'.repeat(60));
+	// Four bytes and two UTF-16 units each, and never cut in half.
+	assert.equal(fileNameFor(`a${'\u{1F600}'.repeat(100)}`), `a${'\u{1F600}'.repeat(44)}`);
+	assert.equal(fileNameFor('a\u0000b\u007fc\u0085d\te'), 'a b c d e');
 });
 
 test('folders', () => {
@@ -69,7 +74,7 @@ test('stored settings are checked field by field', () => {
 		onlyWithNotes: 'yes',
 		pendingText: [{ key: 'k', path: '/api/x', failures: 2 }, { key: 'no path' }, 4],
 		texts: 'junk',
-		failed: [{ key: 'k', since: 'c' }, null],
+		failed: [{ key: 'k', tries: 2, triedAt: 't' }, null],
 		cursor: {}
 	});
 	assert.equal(settings.server, 'https://readmeliora.com');
@@ -77,7 +82,7 @@ test('stored settings are checked field by field', () => {
 	assert.deepEqual([settings.syncMinutes, settings.deletedHighlights, settings.onlyWithNotes], [30, 'remove', false]);
 	assert.deepEqual(settings.labelFilter, ['a']);
 	assert.deepEqual(settings.pendingText, [{ key: 'k', path: '/api/x', version: null, failures: 2 }]);
-	assert.deepEqual([settings.texts, settings.failed], [[], [{ key: 'k', since: 'c' }]]);
+	assert.deepEqual([settings.texts, settings.failed], [[], [{ key: 'k', tries: 2, triedAt: 't' }]]);
 	assert.deepEqual(readPendingText(undefined), []);
 });
 
@@ -188,4 +193,23 @@ test('unchanged text is asked for by ETag, and a refused header is retried witho
 test('textVersion is read when the server sends it', () => {
 	const page = parseSyncPage({ cursor: '', notes: [{ key: 'a', textVersion: '"v"' }, { key: 'b' }] });
 	assert.deepEqual(page.notes.map((n) => n.textVersion), ['"v"', null]);
+});
+
+test('a request that hangs times out as unreachable', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] });
+	const client = createClient(() => new Promise<never>(() => {}), 'https://x', 'k');
+	const call = assert.rejects(client.labels(), (cause) => cause instanceof ApiError && cause.status === 0);
+	t.mock.timers.tick(TIMEOUT_MS);
+	await call;
+});
+
+test('one note is asked for by its key, and only that note is taken', async () => {
+	const urls: string[] = [];
+	const client = createClient(async (request) => {
+		urls.push(request.url);
+		return { status: 200, json: { cursor: '', notes: [{ key: 'item:other' }, { key: 'page:a b&c' }] }, arrayBuffer: new ArrayBuffer(0), headers: {} };
+	}, 'https://x', 'k');
+	assert.equal((await client.note('page:a b&c'))?.key, 'page:a b&c');
+	assert.equal(await client.note('item:gone'), null);
+	assert.equal(urls[0], 'https://x/api/sync/highlights?note=page%3Aa%20b%26c');
 });

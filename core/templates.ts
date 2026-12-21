@@ -35,11 +35,16 @@ Tags: {{ tags | join(', ') }}
 // A line that ends in a `{% … %}` tag joins the next one (trimBlocks), so the link line uses
 // `{{ … if … }}` instead.
 
-/** In Logseq the note is a child block of its own, so the template leaves it out. */
+/**
+ * In Logseq the note is a child block of its own, so the template leaves it out. The empty line ends
+ * the quote; without it Logseq reads the link and tags as part of it.
+ */
 export const LOGSEQ_HIGHLIGHT_TEMPLATE = `{% if text %}
 {{ text | quote }}
+
 {% elif isScreenshot %}
 > (Screenshot: open it in ReadMeliora)
+
 {% endif %}
 {{ ('Page ' + page + ' · ') if page }}{{ ('[Open in ReadMeliora](' + url + ')') if url else 'Highlight' }}
 {% if tags.length %}
@@ -82,8 +87,8 @@ function plainObsidian(context: Context): string {
 function plainLogseq(context: Context): string {
 	const { text, isScreenshot } = context;
 	let out = '';
-	if (text) out += `${quoteLines(string(text))}\n`;
-	else if (isScreenshot) out += '> (Screenshot: open it in ReadMeliora)\n';
+	if (text) out += `${quoteLines(string(text))}\n\n`;
+	else if (isScreenshot) out += '> (Screenshot: open it in ReadMeliora)\n\n';
 	out += `${linkLine(context)}\n`;
 	const tags = tagLine(context);
 	if (tags) out += `Tags: ${tags}\n`;

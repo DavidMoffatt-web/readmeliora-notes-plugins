@@ -92,10 +92,13 @@ export interface TextState {
 	etag: string;
 }
 
-/** A note that could not be written, and the cursor that sends it again. */
+/** A note that could not be written, to be asked for again. */
 export interface FailedNote {
 	key: string;
-	since: string;
+	/** Syncs in which it failed. */
+	tries: number;
+	/** When it last failed (ISO time). */
+	triedAt: string;
 }
 
 /** What happens to a Highlight in the notes app after it is deleted in ReadMeliora. */

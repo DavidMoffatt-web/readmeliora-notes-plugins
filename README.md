@@ -16,7 +16,7 @@ Status: beta.
 - Put new notes in a folder (Obsidian) or page namespace (Logseq) you choose, sorted into Articles, PDFs, Books, Videos, Emails, Web pages and Other (can be turned off).
 - Record title, source, site, type, labels, saved date, cover picture, word count and a link back to ReadMeliora as properties. These properties are fixed: the templates do not change them.
 - Never remove anything you added. A note whose synced part has lost its end marker (Obsidian) is left alone and reported, and a block with your blocks under it is kept (Logseq).
-- One note that cannot be written does not stop the rest; it is tried again on the next sync.
+- One note that cannot be written does not stop the rest; it is tried again on the next two syncs, then once a day, and whenever you choose Sync now.
 - Find notes by their ReadMeliora id, so you can rename and move them.
 - Update highlights in place. A highlight deleted in ReadMeliora is removed, or kept if you prefer.
 - Choose what syncs: by label, or only articles whose highlights have notes. The filter decides which notes are made; notes you already have keep updating and are never deleted by it.

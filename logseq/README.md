@@ -19,9 +19,9 @@ In the command palette: Sync now, Resync this page, Resync all, Show my labels, 
 ## How pages are laid out
 
 - Pages are named under `ReadMeliora/`, for example `ReadMeliora/Articles/On slow mornings`, with page properties (`readmeliora-id::`, `full-title::`, `source::`, `site::`, `type::`, `labels::`, `saved::`, `cover::`, `word-count::`, `readmeliora::`). The title is in `full-title::` because `title::` would rename the page.
-- Each highlight is one block with a `readmeliora-highlight::` property, and your note is a block under it. The plugin rewrites those two; blocks and properties you add are left alone.
+- Each highlight is one block: its `readmeliora-highlight::` property first, then the quoted text, an empty line, and the link and tags. Your note is a block under it. The plugin rewrites those two; blocks and properties you add are left alone.
 - A highlight deleted in ReadMeliora is removed, unless you choose to keep it (marked `readmeliora-deleted:: true`) or you have added blocks under it or under its note. A cleared note with blocks under it is emptied, not removed.
-- Properties are fixed; templates change only the header and highlight blocks and the page name. An empty template setting means the default, which for a highlight is the quoted text, then `Page N · [Open in ReadMeliora](…)`, then `Tags: …`.
+- Properties are fixed; templates change only the header and highlight blocks and the page name. An empty template setting means the default, which for a highlight is the quoted text, then an empty line, then `Page N · [Open in ReadMeliora](…)`, then `Tags: …`.
 - Full text that you have added to is kept when a newer text is written beside it.
 - A graph keeps the ReadMeliora address it paired with.
 - Screenshot highlights link to ReadMeliora; the image is not copied into the graph.

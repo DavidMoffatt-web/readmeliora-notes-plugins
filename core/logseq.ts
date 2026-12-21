@@ -33,9 +33,12 @@ export function splitBlock(content: string): { body: string; properties: Map<str
 	return { body: body.join('\n').trim(), properties };
 }
 
+/**
+ * Properties go first: after a quote or an unclosed code fence, Logseq reads them as part of it.
+ */
 export function joinBlock(body: string, properties: Map<string, string>): string {
 	const lines = [...properties].map(([name, value]) => `${name}:: ${value}`);
-	return [body, ...lines].filter(Boolean).join('\n');
+	return [...lines, body].filter(Boolean).join('\n');
 }
 
 /** Keeps text from turning into blocks or properties of its own when Logseq writes it to the file. */
@@ -78,6 +81,15 @@ const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim();
 /** A note's key as a property holds it: unchanged, but for line breaks, which would end the property. */
 export function idValue(key: string): string {
 	return key.replace(/\r/g, '\\r').replace(/\n/g, '\\n').trim();
+}
+
+/**
+ * The keys a stored id may stand for. A key that held a backslash and an `n` of its own reads like one
+ * with a line break, so both are given.
+ */
+export function keysForId(id: string): string[] {
+	const key = id.replace(/\\r/g, '\r').replace(/\\n/g, '\n');
+	return key === id ? [id] : [key, id];
 }
 
 export const PAGE_PROPERTIES = [

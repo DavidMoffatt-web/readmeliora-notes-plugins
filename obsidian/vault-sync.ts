@@ -15,7 +15,7 @@ import {
 } from '../core/markdown.ts';
 import { TEXT_FOLDER, cleanFolder, findIgnoringCase, folderFor, placeName } from '../core/naming.ts';
 import { record } from '../core/parse.ts';
-import type { NoteWriter, WriteOutcome } from '../core/sync.ts';
+import { StopSync, type NoteWriter, type WriteOutcome } from '../core/sync.ts';
 import { OBSIDIAN_HIGHLIGHT_TEMPLATE, Renderer } from '../core/templates.ts';
 import type { ItemText, SyncedNote } from '../core/types.ts';
 import type { ReadMelioraSettings } from './settings.ts';
@@ -38,13 +38,16 @@ export class VaultWriter implements NoteWriter {
 	private readonly app: App;
 	private readonly client: Client;
 	private readonly settings: ReadMelioraSettings;
+	/** Throws when nothing more may be written. */
+	private readonly check: () => void;
 	private readonly notesByKey = new Map<string, TFile>();
 	private readonly textsByKey = new Map<string, TFile>();
 	/** Screenshots already saved, by Highlight id. */
 	private readonly imagesById = new Map<string, TFile>();
 	readonly renderer: Renderer;
 
-	constructor(app: App, client: Client, settings: ReadMelioraSettings) {
+	constructor(app: App, client: Client, settings: ReadMelioraSettings, check: () => void) {
+		this.check = check;
 		this.app = app;
 		this.client = client;
 		this.settings = settings;
@@ -80,6 +83,7 @@ export class VaultWriter implements NoteWriter {
 	}
 
 	async write(note: SyncedNote): Promise<WriteOutcome> {
+		this.check();
 		const { server } = this.settings;
 		let file = this.current(this.notesByKey, note.key);
 		let path = file?.path;
@@ -92,6 +96,7 @@ export class VaultWriter implements NoteWriter {
 		}
 		if (file && sectionBroken(await this.app.vault.read(file))) throw new Error(brokenMessage(file));
 		const images = await this.images(note, path);
+		this.check();
 		const section = managedSection(note, server, images, this.renderer);
 
 		let target: TFile;
@@ -127,6 +132,7 @@ export class VaultWriter implements NoteWriter {
 
 	/** Saves the full text as `<folder>/Full text/<name>` and links it from the Highlight Note. */
 	async writeText(key: string, text: ItemText): Promise<void> {
+		this.check();
 		const note = this.current(this.notesByKey, key);
 		if (!note) return;
 		const section = textSection(fullText(text, this.settings.server));
@@ -207,11 +213,13 @@ export class VaultWriter implements NoteWriter {
 			try {
 				const { bytes, type } = await this.client.download(highlight.image);
 				const extension = IMAGE_TYPES[type.split(';')[0].trim()] ?? 'png';
+				this.check();
 				const path = await this.app.fileManager.getAvailablePathForAttachment(`${IMAGE_PREFIX}${highlight.id}.${extension}`, notePath);
 				const file = await this.app.vault.createBinary(path, bytes);
 				this.imagesById.set(highlight.id, file);
 				names.set(highlight.id, file.name);
 			} catch (cause) {
+				if (cause instanceof StopSync) throw cause;
 				// The note still syncs with its text; the image is tried again next time the note changes.
 				console.warn('ReadMeliora: could not download a screenshot', cause);
 			}
