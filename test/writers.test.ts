@@ -255,7 +255,7 @@ test('Logseq: a Library Page waits for its text, is filled, linked, and refilled
 	l.state.offline = true;
 	l.state.feed = [article()];
 	await l.sync();
-	assert.match(l.blocks()[1].content, /^readmeliora-placeholder:: [0-9a-f]{8}\nThe text will arrive/);
+	assert.match(l.blocks()[1].content, /^readmeliora-placeholder:: [0-9a-f]{8}\nThe text has not been fetched/);
 	assert.match(l.blocks()[0].content, /highlights:: \[\[ReadMeliora\/Highlights\/On slow mornings\]\]/);
 	assert.match(l.blocks(l.highlightPage)[0].content, /full-text:: \[\[ReadMeliora\/Library\/On slow mornings\]\]/);
 	l.state.offline = false;

@@ -6,6 +6,7 @@ import { cleanFolder } from '../../core/naming.ts';
 import { record } from '../../core/parse.ts';
 import {
 	DEFAULT_SERVER,
+	FEEDBACK_EMAIL,
 	SYNC_INTERVALS,
 	cleanServer,
 	pairingPage,
@@ -63,6 +64,7 @@ const pairingDescription = (server: string) =>
 
 /** The settings page, whose Get a code button goes to `server`. */
 export const schema = (server: string): SettingSchemaDesc[] => [
+	setting('status', 'heading', 'Experimental', `We don't use Logseq ourselves, so tell us what works and what doesn't: ${FEEDBACK_EMAIL}`, null),
 	setting('pairingCode', 'string', 'Pairing code', pairingDescription(server), ''),
 	setting('folder', 'string', 'Page namespace', 'New pages are made under its Highlights and Library namespaces. Pages you rename keep syncing.', 'ReadMeliora'),
 	setting('highlights', 'boolean', 'Highlights', 'One page for each article with highlights, under Highlights.', true),

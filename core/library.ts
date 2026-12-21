@@ -12,7 +12,7 @@ import {
 } from './markdown.ts';
 import type { SyncedNote } from './types.ts';
 
-export const TEXT_WAITING = 'The text will arrive in a later sync.';
+export const TEXT_WAITING = 'The text has not been fetched yet.';
 
 /** The properties on a Highlight Note and a Library Note that link each to the other. */
 export const FULL_TEXT_LINK = 'full-text';

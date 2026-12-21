@@ -1,7 +1,7 @@
 import { App, Notice, PluginSettingTab, Setting, normalizePath } from 'obsidian';
 import { labelList } from '../core/filters.ts';
 import { cleanFolder } from '../core/naming.ts';
-import { DEFAULT_SERVER, SYNC_INTERVALS, cleanServer, pairingPage } from '../core/settings.ts';
+import { DEFAULT_SERVER, FEEDBACK_EMAIL, SYNC_INTERVALS, cleanServer, pairingPage } from '../core/settings.ts';
 import { DEFAULT_HEADER_TEMPLATE, DEFAULT_NAME_TEMPLATE, OBSIDIAN_HIGHLIGHT_TEMPLATE } from '../core/templates.ts';
 import type ReadMelioraPlugin from './main.ts';
 
@@ -283,5 +283,9 @@ export class ReadMelioraSettingTab extends PluginSettingTab {
 		this.template('Note name', 'Names new notes.', settings.nameTemplate, DEFAULT_NAME_TEMPLATE, (value) => (settings.nameTemplate = value));
 		this.template('Header', 'Text at the top of the synced section.', settings.headerTemplate, DEFAULT_HEADER_TEMPLATE, (value) => (settings.headerTemplate = value));
 		this.template('Highlight', 'Each highlight.', settings.highlightTemplate, OBSIDIAN_HIGHLIGHT_TEMPLATE, (value) => (settings.highlightTemplate = value));
+
+		new Setting(containerEl)
+			.setName('Feedback')
+			.setDesc(`This plugin is in beta. Suggestions and bug reports are welcome: ${FEEDBACK_EMAIL}`);
 	}
 }

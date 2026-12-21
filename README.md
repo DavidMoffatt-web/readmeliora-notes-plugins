@@ -2,7 +2,12 @@
 
 Two free plugins that sync your [ReadMeliora](https://readmeliora.com) highlights into your notes: one note (Obsidian) or page (Logseq) per article, with your highlights and notes in reading order, kept up to date as you read. They can also save the articles themselves, with their text. Sync goes one way, from ReadMeliora to your notes app.
 
-Status: beta.
+## Status
+
+- **Obsidian: beta.**
+- **Logseq: experimental.** We don't use Logseq ourselves, so we depend on people who do to tell us what works and what doesn't.
+
+Suggestions and bug reports are welcome for both: open an issue on this repository or email [support@readmeliora.com](mailto:support@readmeliora.com).
 
 ## Before you install
 

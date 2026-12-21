@@ -3,7 +3,7 @@
 	"name": "ReadMeliora",
 	"version": "0.3.0",
 	"minAppVersion": "1.6.6",
-	"description": "Sync your ReadMeliora highlights into your vault, one note per article.",
+	"description": "Sync your ReadMeliora highlights and articles into your vault. In beta.",
 	"author": "David Moffatt",
 	"authorUrl": "https://readmeliora.com",
 	"isDesktopOnly": false

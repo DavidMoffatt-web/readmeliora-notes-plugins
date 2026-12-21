@@ -2,6 +2,8 @@
 
 Syncs your [ReadMeliora](https://readmeliora.com) highlights, and if you like the articles themselves, into your graph. One way, from ReadMeliora to Logseq. Free; needs a free ReadMeliora account.
 
+**Experimental.** We don't use Logseq ourselves, so tell us what works and what doesn't. Suggestions and bug reports are welcome at [support@readmeliora.com](mailto:support@readmeliora.com).
+
 **Network use:** the plugin connects to `readmeliora.com` to fetch your highlights and, if you turn it on, article text. Pictures are links to the original sites. Nothing from your graph is sent; only what pairing needs.
 
 Made for **file-based graphs** (Markdown). The database version of Logseq is still in beta and is not supported.

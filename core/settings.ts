@@ -2,6 +2,7 @@
 import { record } from './parse.ts';
 import type { FailedNote, PendingText, TextState } from './types.ts';
 
+export const FEEDBACK_EMAIL = 'support@readmeliora.com';
 export const DEFAULT_SERVER = 'https://readmeliora.com';
 
 export const SYNC_INTERVALS: [number, string][] = [

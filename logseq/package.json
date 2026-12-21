@@ -1,7 +1,7 @@
 {
 	"name": "logseq-readmeliora",
 	"version": "0.3.0",
-	"description": "Sync your ReadMeliora highlights into your Logseq graph.",
+	"description": "Experimental. Sync your ReadMeliora highlights and articles into your Logseq graph.",
 	"author": "David Moffatt",
 	"license": "MIT",
 	"private": true,

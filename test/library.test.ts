@@ -11,16 +11,18 @@ import {
 	withPlaceholder
 } from '../core/library.ts';
 import {
+	joinBlock,
 	libraryProperties,
 	pageIsUntouched,
 	pageProperties,
 	planFullText,
 	planPlaceholder,
+	splitBlock,
 	updatedProperties,
 	type Block
 } from '../core/logseq.ts';
 import { frontMatterFor, noteStatus } from '../core/markdown.ts';
-import { SERVER, note } from './fixtures.ts';
+import { SERVER, highlight, note } from './fixtures.ts';
 
 test('status is where the Item is, as ReadMeliora lists it', () => {
 	assert.equal(noteStatus(note({ status: 'library', read: false })), 'inbox');
@@ -37,6 +39,27 @@ test('a status property is only removed when the Item was deleted', () => {
 	assert.match(existing, /status:: library/);
 	const removed = updatedProperties('status:: library', pageProperties({ ...page, removed: true }, SERVER)) ?? '';
 	assert.doesNotMatch(removed, /status::/);
+});
+
+test('a deleted Item keeps what its note said about it, but not its link and status', () => {
+	const bare = { removed: true, title: 'Untitled', url: null, site: null, savedAt: null, labels: [], path: null, status: null, read: null, type: null, wordCount: null };
+	const gone = note({ ...bare, highlights: [] });
+	assert.deepEqual(frontMatterFor(gone, SERVER), {
+		readmeliora: undefined,
+		status: undefined,
+		'readmeliora-removed': true,
+		'readmeliora-id': 'item:abc'
+	});
+	// Its Highlights still know its title.
+	assert.equal(frontMatterFor({ ...gone, title: 'Slow', highlights: [highlight()] }, SERVER).title, 'Slow');
+
+	const page = joinBlock('', pageProperties(note({ title: 'Slow', url: 'https://a.example/x', labels: ['Work'], status: 'library', read: true }), SERVER));
+	const after = splitBlock(updatedProperties(page, pageProperties(gone, SERVER)) ?? '').properties;
+	assert.equal(after.get('full-title'), 'Slow');
+	assert.equal(after.get('source'), 'https://a.example/x');
+	assert.equal(after.get('labels'), 'Work');
+	assert.equal(after.get('readmeliora-removed'), 'true');
+	assert.ok(!after.has('readmeliora') && !after.has('status'));
 });
 
 test('a Library Note’s properties carry its own id, and pictures stay where they are', () => {

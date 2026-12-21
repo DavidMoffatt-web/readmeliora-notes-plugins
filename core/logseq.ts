@@ -116,7 +116,8 @@ export function pageProperties(note: SyncedNote, server: string): Map<string, st
 		if (value) properties.set(name, oneLine(value));
 	};
 	properties.set(ID_PROPERTY, idValue(note.key));
-	set('full-title', note.title);
+	// The feed knows a deleted Item's title only from its Highlights.
+	if (!note.removed || note.highlights.length) set('full-title', note.title);
 	set('source', note.url);
 	set('site', note.site);
 	set('type', note.type);
@@ -316,11 +317,13 @@ export function changedCount(operations: Operation[]): number {
 /** The page's properties block with the plugin's values, or null when it already says so. */
 export function updatedProperties(existing: string, properties: Map<string, string>, managed = PAGE_PROPERTIES): string | null {
 	const wanted = new Map(properties);
-	let owned = managed;
+	// The feed knows little of a deleted Item, so what the page already says about it stays.
+	const removed = wanted.has('readmeliora-removed');
+	let owned = removed ? managed.filter((name) => wanted.has(name) || name === 'readmeliora') : managed;
 	// `status` is a name people use themselves, so theirs is left as it is. As with Obsidian, one already
 	// there only goes when the Item was deleted.
 	if (!ownStatus(splitBlock(existing).properties.get('status'))) wanted.delete('status');
-	else if (wanted.has('status') || wanted.has('readmeliora-removed')) owned = [...managed, 'status'];
+	else if (wanted.has('status') || removed) owned = [...owned, 'status'];
 	const next = mergeBlock(existing, splitBlock(existing).body, wanted, owned);
 	return sameBlock(existing, next) ? null : next;
 }

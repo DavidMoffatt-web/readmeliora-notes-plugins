@@ -44,6 +44,8 @@ export function ownStatus(value: unknown): boolean {
  * A value of undefined means the property is deleted.
  */
 export function frontMatterFor(note: SyncedNote, server: string): Record<string, unknown> {
+	// The feed knows little of a deleted Item, so what the note already says about it stays.
+	if (note.removed) return removedFrontMatter(note);
 	const owned: Record<string, unknown> = {
 		title: note.title,
 		source: note.url ?? undefined,
@@ -51,18 +53,27 @@ export function frontMatterFor(note: SyncedNote, server: string): Record<string,
 		saved: note.savedAt ? note.savedAt.slice(0, 10) : undefined,
 		labels: note.labels,
 		readmeliora: note.path ? server + note.path : undefined,
-		'readmeliora-removed': note.removed || undefined,
+		'readmeliora-removed': undefined,
 		[ID_PROPERTY]: note.key
 	};
-	// Only set when known, so a property of the user's with the same name is not deleted. A deleted Item
-	// is nowhere any more, so there the one set before goes.
+	// Only set when known, so a property of the user's with the same name is not deleted.
 	const status = noteStatus(note);
 	if (status) owned.status = status;
-	else if (note.removed) owned.status = undefined;
 	if (note.type) owned.type = note.type;
 	if (note.picture) owned.cover = note.picture;
 	if (note.wordCount !== null) owned['word-count'] = note.wordCount;
 	return owned;
+}
+
+/** A deleted Item is nowhere any more, so its link and status go. Only its Highlights still carry its title. */
+function removedFrontMatter(note: SyncedNote): Record<string, unknown> {
+	return {
+		...(note.highlights.length ? { title: note.title } : {}),
+		readmeliora: undefined,
+		status: undefined,
+		'readmeliora-removed': true,
+		[ID_PROPERTY]: note.key
+	};
 }
 
 /** The whole Managed Section, markers included. `images` holds saved screenshot file names by Highlight id. */
