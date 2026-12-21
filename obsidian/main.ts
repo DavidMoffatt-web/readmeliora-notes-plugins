@@ -192,6 +192,7 @@ export default class ReadMelioraPlugin extends Plugin {
 				cursor: this.settings.cursor,
 				pendingText: this.settings.pendingText,
 				texts: this.settings.texts,
+				textBackfilled: this.settings.textBackfilled,
 				failed: this.settings.failed,
 				fullText: this.settings.fullText,
 				refetchText: resync,

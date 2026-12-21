@@ -4,12 +4,13 @@ import { deletePages, pageList, pageQuery, resetConfirmed, type ResetAsked, type
 import { ID_PROPERTY, TEXT_ID_PROPERTY } from '../../core/markdown.ts';
 import { record } from '../../core/parse.ts';
 import { waitFor } from '../../core/ready.ts';
+import { DEFAULT_SERVER, pairingPage } from '../../core/settings.ts';
 import { dailyLine, failureLine, summary } from '../../core/summary.ts';
 import { StopSync, pairingGuard, runSync } from '../../core/sync.ts';
 import { GraphWriter, currentGraph, findPages, pageBlocks } from './graph-writer.ts';
 import { fetchHttp } from './http.ts';
 import { appendToJournal } from './journal.ts';
-import { SCHEMA, graphSettings, graphState, readSettings, saveGraphState } from './settings.ts';
+import { graphSettings, graphState, readSettings, saveGraphState, schema } from './settings.ts';
 
 /** How long after "Reset" the confirming second run counts. */
 const CONFIRM_MS = 30_000;
@@ -80,6 +81,7 @@ async function sync({ quiet, resync = false, only }: SyncRequest): Promise<void>
 			cursor: state.cursor,
 			pendingText: state.pendingText,
 			texts: state.texts,
+			textBackfilled: state.textBackfilled,
 			failed: state.failed,
 			fullText: settings.fullText,
 			refetchText: resync,
@@ -253,6 +255,7 @@ function scheduleSync(): void {
 
 async function main(): Promise<void> {
 	const commands: [string, string, () => Promise<void>][] = [
+		['get-code', 'Get a pairing code', async () => logseq.App.openExternalLink(pairingPage(readSettings().server, 'logseq'))],
 		['sync-now', 'Sync now', () => sync({ quiet: false })],
 		['resync-page', 'Resync this page', resyncPage],
 		['resync-all', 'Resync all', () => sync({ quiet: false, resync: true })],
@@ -275,6 +278,9 @@ async function main(): Promise<void> {
 		// A Pairing Code is 8 characters; settings arrive as they are typed.
 		if (next.pairingCode !== previous.pairingCode && code.length === 8) void pair(code);
 		if (next.syncMinutes !== previous.syncMinutes) scheduleSync();
+		// Now, so the texts do not wait for the timer.
+		if (next.fullText === true && previous.fullText === false) void sync({ quiet: true });
+		if (next.server !== previous.server) logseq.useSettingsSchema(schema(readSettings().server));
 	});
 	logseq.App.onCurrentGraphChanged(() => {
 		settled = whenIndexed();
@@ -284,6 +290,9 @@ async function main(): Promise<void> {
 	logseq.beforeunload(async () => {
 		if (timer !== null) window.clearInterval(timer);
 	});
+
+	const { server } = readSettings();
+	if (server !== DEFAULT_SERVER) logseq.useSettingsSchema(schema(server));
 
 	// Templates saved as the default's own text go back to empty, so a later default reaches them.
 	const { templates } = readSettings();
@@ -297,5 +306,5 @@ async function main(): Promise<void> {
 	void sync({ quiet: true });
 }
 
-logseq.useSettingsSchema(SCHEMA);
+logseq.useSettingsSchema(schema(DEFAULT_SERVER));
 void logseq.ready(main).catch(console.error);

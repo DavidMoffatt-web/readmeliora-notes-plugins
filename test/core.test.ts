@@ -5,7 +5,7 @@ import { labelList, matchesFilter } from '../core/filters.ts';
 import { formatJournalDate, journalDay } from '../core/journal.ts';
 import { cleanFolder, fileNameFor, findIgnoringCase, folderFor, placeName } from '../core/naming.ts';
 import { parseSyncPage } from '../core/parse.ts';
-import { cleanServer, readPendingText, templateSetting } from '../core/settings.ts';
+import { cleanServer, pairingPage, readPendingText, templateSetting } from '../core/settings.ts';
 import { waitFor } from '../core/ready.ts';
 import { readSettings } from '../obsidian/settings.ts';
 import { dailyLine, failureLine, summary } from '../core/summary.ts';
@@ -150,6 +150,7 @@ test('client errors carry the status and message, and the key stays on the serve
 	await assert.rejects(offline.highlights(''), (cause) => cause instanceof ApiError && cause.status === 0);
 	await assert.rejects(refused.download('@evil.example/x'), /not on ReadMeliora/);
 	assert.equal(cleanServer(' https://x// '), 'https://x');
+	assert.equal(pairingPage(cleanServer('https://x/'), 'logseq'), 'https://x/app/settings/devices?pair=logseq');
 });
 
 test('the daily line', () => {

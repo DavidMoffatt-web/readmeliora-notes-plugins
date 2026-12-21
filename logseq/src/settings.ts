@@ -8,6 +8,7 @@ import {
 	DEFAULT_SERVER,
 	SYNC_INTERVALS,
 	cleanServer,
+	pairingPage,
 	readFailed,
 	readPendingText,
 	readTexts,
@@ -38,6 +39,7 @@ export interface GraphState {
 	lastSyncAt: string;
 	pendingText: PendingText[];
 	texts: TextState[];
+	textBackfilled: boolean;
 	failed: FailedNote[];
 }
 
@@ -52,8 +54,13 @@ const setting = (
 	extra: Partial<SettingSchemaDesc> = {}
 ): SettingSchemaDesc => ({ key, type, title, description, default: value, ...extra });
 
-export const SCHEMA: SettingSchemaDesc[] = [
-	setting('pairingCode', 'string', 'Pairing code', 'In ReadMeliora, open Settings › Devices, choose Get a pairing code, and enter it here. This pairs the graph that is open.', ''),
+/** Settings can only hold fields, but Logseq shows a description as HTML, so the button is a link in it. */
+const pairingDescription = (server: string) =>
+	`<a href="${pairingPage(server, 'logseq')}" class="button" style="display: inline-block; margin: 4px 0; padding: 4px 12px; border: 1px solid; border-radius: 4px">Get a code</a><br>Opens ReadMeliora in your browser. Enter the code here to pair the graph that is open.`;
+
+/** The settings page, whose Get a code button goes to `server`. */
+export const schema = (server: string): SettingSchemaDesc[] => [
+	setting('pairingCode', 'string', 'Pairing code', pairingDescription(server), ''),
 	setting('folder', 'string', 'Page namespace', 'New highlight pages are made under this. Pages you rename keep syncing.', 'ReadMeliora'),
 	setting('typeFolders', 'boolean', 'Namespaces by type', 'Put new pages under Articles, PDFs, Books, Videos, Emails, Web pages or Other.', true),
 	setting('syncMinutes', 'enum', 'Sync automatically', 'Also syncs when Logseq opens, and whenever you run "Sync now".', 'Every 30 minutes', {
@@ -66,8 +73,8 @@ export const SCHEMA: SettingSchemaDesc[] = [
 	}),
 	setting('labelFilter', 'string', 'Only these labels', 'Label names separated by commas. Empty means everything. Run "Resync all" after a change.', ''),
 	setting('onlyWithNotes', 'boolean', 'Only Items with notes', 'Leave out Items whose highlights have no notes. Run "Resync all" after a change.', false),
-	setting('fullText', 'boolean', 'Full article text', 'Also save the whole text under "Full text", for new pages and on resync.', false),
-	setting('dailyNote', 'boolean', "Add syncs to today's journal", 'One line linking the pages that changed.', false),
+	setting('fullText', 'boolean', 'Full article text', 'Save the whole article as a second page under "Full text", linked from its highlights page. Only for articles with highlights. Up to 1,000 a day; the rest follow on later days.', false),
+	setting('dailyNote', 'boolean', "Add syncs to today's journal", "After a sync that changes something, add one line to today's journal with links to the pages that changed.", false),
 	setting('nameTemplate', 'string', 'Page name template', `Empty uses the default, ${DEFAULT_NAME_TEMPLATE}. Nunjucks (Jinja2 syntax); variables are listed in the README.`, ''),
 	setting('headerTemplate', 'string', 'Header template', 'A block at the top of the page. Empty uses the default, which is none.', '', { inputAs: 'textarea' }),
 	setting('highlightTemplate', 'string', 'Highlight template', 'Each highlight block; the note goes in a block under it. Empty uses the default, shown in the README.', '', { inputAs: 'textarea' }),
@@ -110,6 +117,7 @@ export function graphState(graph: string): GraphState {
 			lastSyncAt: text(stored.lastSyncAt),
 			pendingText: readPendingText(stored.pendingText),
 			texts: readTexts(stored.texts),
+			textBackfilled: stored.textBackfilled === true,
 			failed: readFailed(stored.failed)
 		};
 		graphs.set(graph, state);

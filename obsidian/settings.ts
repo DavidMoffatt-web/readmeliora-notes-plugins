@@ -38,6 +38,8 @@ export interface ReadMelioraSettings {
 	pendingText: PendingText[];
 	/** The full texts already saved. */
 	texts: TextState[];
+	/** Whether the notes from before full text was turned on have been gone through for theirs. */
+	textBackfilled: boolean;
 	/** Notes to try again. */
 	failed: FailedNote[];
 	dailyNote: boolean;
@@ -63,6 +65,7 @@ export const DEFAULT_SETTINGS: ReadMelioraSettings = {
 	fullText: false,
 	pendingText: [],
 	texts: [],
+	textBackfilled: false,
 	failed: [],
 	dailyNote: false,
 	cursor: '',
@@ -92,6 +95,7 @@ export function readSettings(data: unknown): ReadMelioraSettings {
 		fullText: flag(stored.fullText, false),
 		pendingText: readPendingText(stored.pendingText),
 		texts: readTexts(stored.texts),
+		textBackfilled: flag(stored.textBackfilled, false),
 		failed: readFailed(stored.failed),
 		dailyNote: flag(stored.dailyNote, false),
 		cursor: text(stored.cursor),

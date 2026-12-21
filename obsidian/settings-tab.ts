@@ -1,7 +1,7 @@
 import { App, Notice, PluginSettingTab, Setting, normalizePath } from 'obsidian';
 import { labelList } from '../core/filters.ts';
 import { cleanFolder } from '../core/naming.ts';
-import { DEFAULT_SERVER, SYNC_INTERVALS, cleanServer } from '../core/settings.ts';
+import { DEFAULT_SERVER, SYNC_INTERVALS, cleanServer, pairingPage } from '../core/settings.ts';
 import { DEFAULT_HEADER_TEMPLATE, DEFAULT_NAME_TEMPLATE, OBSIDIAN_HIGHLIGHT_TEMPLATE } from '../core/templates.ts';
 import type ReadMelioraPlugin from './main.ts';
 
@@ -53,9 +53,11 @@ export class ReadMelioraSettingTab extends PluginSettingTab {
 			.setName('Connection')
 			.setDesc(
 				this.plugin.disconnected
-					? 'This vault was disconnected in ReadMeliora. Your notes are still here; pair again to keep them syncing.'
-					: 'Not connected. In ReadMeliora, open Settings › Devices, choose Get a pairing code, and enter the code here.'
+					? 'This vault was disconnected in ReadMeliora. Your notes are still here. Get a new code and pair again to keep them syncing.'
+					: 'Not connected. Choose Get a code to open ReadMeliora in your browser, then enter the code here.'
 			)
+			// Read when pressed, so it follows the address below.
+			.addButton((button) => button.setButtonText('Get a code').onClick(() => window.open(pairingPage(settings.server, 'obsidian'))))
 			.addText((text) => text.setPlaceholder('ABCD-EFGH').onChange((value) => (code = value.trim())))
 			.addButton((button) =>
 				button
@@ -234,13 +236,17 @@ export class ReadMelioraSettingTab extends PluginSettingTab {
 
 		this.toggle(
 			'Full article text',
-			'Also save the whole text in a "Full text" folder, for new notes and on resync. ReadMeliora has a daily limit; the rest follows later.',
+			'Save the whole article as a second note in the "Full text" folder, linked from the "full-text" property of its highlights note. Only for articles with highlights. Up to 1,000 a day; the rest follow on later days.',
 			settings.fullText,
-			(value) => (settings.fullText = value)
+			(value) => {
+				settings.fullText = value;
+				// Now, so the texts do not wait for the timer.
+				if (value && settings.deviceKey) void this.plugin.sync({ quiet: false });
+			}
 		);
 		this.toggle(
 			"Add syncs to today's daily note",
-			'Uses the Daily notes core plugin. Adds one line linking the notes that changed.',
+			'After a sync that changes something, add one line to today\'s daily note with links to the notes that changed. Uses the Daily notes core plugin.',
 			settings.dailyNote,
 			(value) => (settings.dailyNote = value)
 		);

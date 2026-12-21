@@ -8,11 +8,11 @@ Made for **file-based graphs** (Markdown). The database version of Logseq is sti
 
 ## Set up
 
-In ReadMeliora, open **Settings › Devices** and get a pairing code. Enter it in the plugin's settings. The graph that is open is paired; pair each graph you want to sync.
+In the plugin's settings, choose **Get a code**. ReadMeliora opens in your browser: get a pairing code there and enter it in **Pairing code**. The graph that is open is paired; pair each graph you want to sync.
 
 ## Commands
 
-In the command palette: Sync now, Resync this page, Resync all, Show my labels, Show connection, Unpair this graph, and Reset. There is also a sync button in the toolbar.
+In the command palette: Get a pairing code, Sync now, Resync this page, Resync all, Show my labels, Show connection, Unpair this graph, and Reset. There is also a sync button in the toolbar.
 
 **Reset** deletes every page the plugin made, including anything you wrote on them. It asks you to run it twice.
 

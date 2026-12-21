@@ -53,3 +53,6 @@ export function readFailed(value: unknown): FailedNote[] {
 		}))
 		.filter((entry) => entry.key);
 }
+
+/** The page that gives a pairing code, opened from the plugin. ReadMeliora asks for a log in first if it has to. */
+export const pairingPage = (server: string, app: 'obsidian' | 'logseq'): string => `${server}/app/settings/devices?pair=${app}`;

@@ -20,7 +20,7 @@ Status: beta.
 - Find notes by their ReadMeliora id, so you can rename and move them.
 - Update highlights in place. A highlight deleted in ReadMeliora is removed, or kept if you prefer.
 - Choose what syncs: by label, or only articles whose highlights have notes. The filter decides which notes are made; notes you already have keep updating and are never deleted by it.
-- Optionally save the full article text (fetched again when it changes, with a note when it was too long to send whole) as its own note under `Full text/`, and add a line to today's daily note or journal after a sync.
+- Optionally save the full article text (fetched again when it changes, with a note when it was too long to send whole) as its own note under `Full text/`, linked from the highlights note's `full-text` property. Turning it on also fetches the text for the notes you already have. You can also add a line to today's daily note or journal after a sync.
 - **Resync this note** (or page) and **Resync all** rewrite from ReadMeliora. **Resync all** also applies changed templates and filters.
 - Templates in Nunjucks (Jinja2 syntax).
 
@@ -30,7 +30,7 @@ With [BRAT](https://github.com/TfTHacker/obsidian42-brat): choose **Add beta plu
 
 By hand: from the latest release on this repository, download `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/readmeliora/`, then turn the plugin on under **Settings › Community plugins**.
 
-Then, in the plugin's settings, enter a pairing code from **Settings › Devices** in ReadMeliora.
+Then, in the plugin's settings, choose **Get a code**. ReadMeliora opens in your browser: get a pairing code there, enter it in the plugin and choose **Pair**.
 
 Works on desktop and mobile. Each highlight is a callout in its colour. The plugin only rewrites the section between `%% readmeliora:start %%` and `%% readmeliora:end %%`; what you write around it stays yours.
 
@@ -39,7 +39,7 @@ Works on desktop and mobile. Each highlight is a callout in its colour. The plug
 1. From the latest release, download `logseq-readmeliora.zip` and unzip it somewhere you will keep it.
 2. In Logseq, turn on **Settings › Advanced › Developer mode**.
 3. Open **Plugins**, choose **Load unpacked plugin** and pick the `logseq-readmeliora` folder.
-4. In the plugin's settings, enter a pairing code from ReadMeliora.
+4. In the plugin's settings, choose **Get a code**. ReadMeliora opens in your browser: get a pairing code there and enter it in **Pairing code**.
 
 See [logseq/README.md](logseq/README.md) for how pages are laid out.
 

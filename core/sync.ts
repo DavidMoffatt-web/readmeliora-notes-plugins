@@ -53,6 +53,8 @@ export interface Progress {
 	pendingText: PendingText[];
 	texts: TextState[];
 	failed: FailedNote[];
+	/** Whether the notes from before full text was turned on have been gone through for theirs. */
+	textBackfilled: boolean;
 }
 
 export interface SyncOptions {
@@ -66,6 +68,8 @@ export interface SyncOptions {
 	/** Notes that could not be written last time. */
 	failed?: FailedNote[];
 	fullText: boolean;
+	/** False makes a sync with full text start over, so the notes already there get theirs. */
+	textBackfilled?: boolean;
 	/** Fetch the full text of every note again ("Resync"). */
 	refetchText?: boolean;
 	/** Only this note is fetched and written; the cursor stays where it is. */
@@ -115,12 +119,19 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
 	const failed = new Map(before);
 	const failing = new Set<string>();
 	let cursor = options.cursor;
+	let textBackfilled = options.textBackfilled ?? false;
+	if (!only) {
+		if (options.fullText && !textBackfilled) cursor = '';
+		// Saved with the first page; from there the cursor carries on, even after an interruption.
+		textBackfilled = options.fullText;
+	}
 	const progress = (): Progress => ({
 		cursor,
 		// Resyncing one note without full text must not empty the queue.
 		pendingText: only && !options.fullText ? options.pendingText : [...pending.values()],
 		texts: [...texts.values()],
-		failed: [...failed.values()]
+		failed: [...failed.values()],
+		textBackfilled
 	});
 
 	const fail = (key: string, cause: unknown) => {
@@ -159,8 +170,7 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
 			if (outcome.status === 'created') texts.delete(note.key);
 			const version = note.textVersion;
 			const saved = texts.get(note.key);
-			const wanted =
-				outcome.status === 'created' || options.refetchText || (version && saved && saved.version !== version);
+			const wanted = !saved || options.refetchText || (version && saved.version !== version);
 			const current = version && saved?.version === version && (await writer.hasText(note.key));
 			const queued = pending.get(note.key);
 			if (queued || (wanted && !current)) {

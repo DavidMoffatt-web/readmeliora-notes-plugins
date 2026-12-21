@@ -106,13 +106,31 @@ test('one note is resynced on its own, its text saved and the cursor left alone'
 	assert.deepEqual(off.saved.at(-1)?.pendingText, [queued]);
 });
 
-test('full text is fetched for new notes only, or again on resync', async () => {
-	const s = setup([[a, b]], { fullText: true }, ['item:a']);
+test('full text is fetched for notes that have none, or again on resync', async () => {
+	const texts = [{ key: 'item:a', version: '', etag: '' }];
+	const s = setup([[a, b]], { fullText: true, texts }, ['item:a', 'item:b']);
 	await s.run();
 	assert.deepEqual(s.texts, ['item:b']);
-	const again = setup([[a, b]], { fullText: true, refetchText: true }, ['item:a']);
+	const again = setup([[a, b]], { fullText: true, refetchText: true, texts }, ['item:a', 'item:b']);
 	await again.run();
 	assert.deepEqual(again.texts, ['item:a', 'item:b']);
+});
+
+test('turning full text on goes through the notes already there once', async () => {
+	const s = setup([[a], [b]], { fullText: true }, ['item:a', 'item:b']);
+	await s.run();
+	assert.deepEqual(s.cursors, ['', 'c1']);
+	assert.deepEqual(s.texts, ['item:a', 'item:b']);
+	assert.ok(s.saved.every((p) => p.textBackfilled));
+	const next = setup([[]], { fullText: true, textBackfilled: true });
+	await next.run();
+	assert.deepEqual(next.cursors, ['start']);
+	const off = setup([[]], { textBackfilled: true });
+	await off.run();
+	assert.equal(off.saved.at(-1)?.textBackfilled, false);
+	const one = setup([[a]], { fullText: true, only: 'item:a' }, ['item:a']);
+	await one.run();
+	assert.deepEqual([one.saved.at(-1)?.cursor, one.saved.at(-1)?.textBackfilled], ['start', false]);
 });
 
 test('a 429 leaves the text for the next sync, and a missing one counts as a failed try', async () => {
@@ -180,7 +198,7 @@ function feed(notes: Record<string, SyncedNote[]>) {
 		writeText: async (key) => void state.texts.add(key),
 		hasText: (key) => state.texts.has(key)
 	};
-	let progress: Progress = { cursor: order[0], pendingText: [], texts: [], failed: [] };
+	let progress: Progress = { cursor: order[0], pendingText: [], texts: [], failed: [], textBackfilled: false };
 	const run = (changes: Partial<SyncOptions> = {}) =>
 		runSync({
 			client,
