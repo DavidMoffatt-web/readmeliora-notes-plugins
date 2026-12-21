@@ -3,12 +3,16 @@ import { test } from 'node:test';
 import { ApiError, type Client } from '../core/client.ts';
 import { idValue, keysForId } from '../core/logseq.ts';
 import { readFailed } from '../core/settings.ts';
+import { textPathFor } from '../core/library.ts';
 import {
 	RETRY_AFTER_MS,
 	StopSync,
+	TEXT_SAVE_MS,
+	coverage,
 	pairingGuard,
 	retryDue,
 	runSync,
+	widened,
 	type NoteWriter,
 	type Progress,
 	type SyncOptions
@@ -25,6 +29,7 @@ function setup(pages: SyncedNote[][], changes: Partial<SyncOptions> = {}, existi
 	const saved: Progress[] = [];
 	const cursors: string[] = [];
 	const known = new Set(existing);
+	const libraries = new Set(existing);
 	const asked: string[] = [];
 	const client = {
 		note: async (key: string) => {
@@ -50,6 +55,13 @@ function setup(pages: SyncedNote[][], changes: Partial<SyncOptions> = {}, existi
 			written.push(n.key);
 			return { status, link: n.key, highlights: 1 };
 		},
+		hasLibrary: (key) => libraries.has(key),
+		writeLibrary: async (n) => {
+			const status = libraries.has(n.key) ? 'unchanged' : 'created';
+			libraries.add(n.key);
+			return { status, link: `lib:${n.key}`, highlights: 0 };
+		},
+		removeLibrary: async (key) => (libraries.delete(key) ? 'updated' : 'unchanged'),
 		writeText: async (key) => void texts.push(key),
 		hasText: () => true
 	};
@@ -60,7 +72,10 @@ function setup(pages: SyncedNote[][], changes: Partial<SyncOptions> = {}, existi
 			filter: { labels: [], onlyWithNotes: false },
 			cursor: 'start',
 			pendingText: [],
+			highlights: true,
 			fullText: false,
+			allItems: false,
+			scope: 'highlights',
 			save: async (progress) => void saved.push(progress),
 			...changes
 		});
@@ -88,7 +103,7 @@ test('the filter stops new notes but not updates to existing ones', async () => 
 });
 
 test('one note is resynced on its own, its text saved and the cursor left alone', async () => {
-	const queued = { key: 'item:a', path: '/api/sync/items/a/text' };
+	const queued = { key: 'item:a', version: null, failures: 0, highlighted: true };
 	const changes = { only: 'item:b', fullText: true, refetchText: true, pendingText: [queued] };
 	const s = setup([[a], [b]], changes, ['item:a', 'item:b']);
 	const result = await s.run();
@@ -120,17 +135,33 @@ test('turning full text on goes through the notes already there once', async () 
 	const s = setup([[a], [b]], { fullText: true }, ['item:a', 'item:b']);
 	await s.run();
 	assert.deepEqual(s.cursors, ['', 'c1']);
-	assert.deepEqual(s.texts, ['item:a', 'item:b']);
-	assert.ok(s.saved.every((p) => p.textBackfilled));
-	const next = setup([[]], { fullText: true, textBackfilled: true });
+	assert.ok(s.saved.every((p) => p.scope === 'highlights fullText'));
+	const next = setup([[]], { fullText: true, scope: 'highlights fullText' });
 	await next.run();
 	assert.deepEqual(next.cursors, ['start']);
-	const off = setup([[]], { textBackfilled: true });
-	await off.run();
-	assert.equal(off.saved.at(-1)?.textBackfilled, false);
 	const one = setup([[a]], { fullText: true, only: 'item:a' }, ['item:a']);
 	await one.run();
-	assert.deepEqual([one.saved.at(-1)?.cursor, one.saved.at(-1)?.textBackfilled], ['start', false]);
+	assert.deepEqual([one.saved.at(-1)?.cursor, one.saved.at(-1)?.scope], ['start', 'highlights']);
+});
+
+test('only widening what syncs starts over', async () => {
+	assert.equal(coverage({ highlights: true, fullText: false, allItems: true }), 'highlights fullText allItems');
+	assert.ok(widened('', 'highlights'));
+	assert.ok(widened('highlights fullText', 'highlights fullText allItems'));
+	assert.ok(widened('fullText allItems', 'highlights'));
+	assert.ok(!widened('highlights fullText allItems', 'highlights fullText'));
+	for (const [scope, changes, from] of [
+		['highlights', { allItems: true }, ''],
+		['highlights fullText allItems', { allItems: false, fullText: true }, 'start'],
+		['highlights fullText allItems', {}, 'start'],
+		['highlights fullText allItems', { highlights: false, allItems: true }, 'start'],
+		['fullText allItems', { allItems: true }, ''],
+		['highlights fullText', { fullText: true }, 'start']
+	] as const) {
+		const s = setup([[]], { scope, ...changes });
+		await s.run();
+		assert.deepEqual(s.cursors, [from], `${scope} ${JSON.stringify(changes)}`);
+	}
 });
 
 test('a 429 leaves the text for the next sync, and a missing one counts as a failed try', async () => {
@@ -140,7 +171,7 @@ test('a 429 leaves the text for the next sync, and a missing one counts as a fai
 	const pending = limited.saved.at(-1)?.pendingText ?? [];
 	assert.deepEqual(pending.map((p) => p.key), ['item:a', 'item:b']);
 
-	const next = setup([[]], { fullText: true, pendingText: pending }, ['item:a', 'item:b'], { '/api/sync/items/a/text': 404 });
+	const next = setup([[]], { fullText: true, scope: 'highlights fullText', pendingText: pending }, ['item:a', 'item:b'], { '/api/sync/items/a/text': 404 });
 	await next.run();
 	assert.deepEqual(next.texts, ['item:b']);
 	assert.deepEqual(next.saved.at(-1)?.pendingText.map((p) => [p.key, p.failures]), [['item:a', 1]]);
@@ -186,6 +217,7 @@ function feed(notes: Record<string, SyncedNote[]>) {
 		}
 	} as unknown as Client;
 	const known = new Set<string>();
+	const libraries = new Set<string>();
 	const writer: NoteWriter = {
 		exists: (key) => known.has(key),
 		write: async (n) => {
@@ -195,17 +227,26 @@ function feed(notes: Record<string, SyncedNote[]>) {
 			state.written.push(n.key);
 			return { status, link: n.key, highlights: 1 };
 		},
+		hasLibrary: (key) => libraries.has(key),
+		writeLibrary: async (n) => {
+			const status = libraries.has(n.key) ? 'unchanged' : 'created';
+			libraries.add(n.key);
+			return { status, link: n.key, highlights: 0 };
+		},
+		removeLibrary: async (key) => (libraries.delete(key) ? 'updated' : 'unchanged'),
 		writeText: async (key) => void state.texts.add(key),
 		hasText: (key) => state.texts.has(key)
 	};
-	let progress: Progress = { cursor: order[0], pendingText: [], texts: [], failed: [], textBackfilled: false };
+	let progress: Progress = { cursor: order[0], pendingText: [], texts: [], failed: [], scope: 'highlights fullText' };
 	const run = (changes: Partial<SyncOptions> = {}) =>
 		runSync({
 			client,
 			writer,
 			filter: { labels: [], onlyWithNotes: false },
 			...progress,
+			highlights: true,
 			fullText: false,
+			allItems: false,
 			save: async (next) => void (progress = next),
 			...changes
 		});
@@ -214,7 +255,14 @@ function feed(notes: Record<string, SyncedNote[]>) {
 
 const tries = (f: ReturnType<typeof feed>) => f.progress().failed.map((entry) => [entry.key, entry.tries]);
 
+const library: Pick<NoteWriter, 'hasLibrary' | 'writeLibrary' | 'removeLibrary'> = {
+	hasLibrary: () => true,
+	writeLibrary: async (n) => ({ status: 'unchanged', link: n.key, highlights: 0 }),
+	removeLibrary: async () => 'unchanged'
+};
+
 const writerFor = (f: ReturnType<typeof feed>): NoteWriter => ({
+	...library,
 	exists: () => false,
 	write: async (n) => ({ status: 'updated', link: n.key, highlights: 1 }),
 	writeText: async (key) => void f.state.texts.add(key),
@@ -285,15 +333,18 @@ test('failed notes stored by 0.3.0 are due at once', () => {
 	assert.ok(retryDue({ key: 'k', tries: 9, triedAt: 'junk' }, false, Date.now()));
 });
 
-test('full texts are saved every ten, and when the sync stops', async () => {
-	const many = Array.from({ length: 23 }, (_, i) => note({ key: `item:${i}`, textPath: `/api/t/${i}` }));
+test('full texts are saved by time, and when the sync stops', async () => {
+	const many = Array.from({ length: 23 }, (_, i) => note({ key: `item:${i}`, textPath: textPathFor(`item:${i}`) }));
 	const f = feed({ p1: many });
 	const counts: number[] = [];
-	await f.run({ fullText: true, save: async (progress) => void counts.push(progress.texts.length) });
-	assert.deepEqual(counts, [0, 10, 20, 23]);
+	let clock = 0;
+	// A quarter of the interval passes at each look at the clock.
+	const now = () => (clock += TEXT_SAVE_MS / 4);
+	await f.run({ fullText: true, now, save: async (progress) => void counts.push(progress.texts.length) });
+	assert.deepEqual(counts, [0, 4, 8, 12, 16, 20, 23]);
 
 	const stopped = feed({ p1: many });
-	stopped.state.textErrors['/api/t/5'] = 401;
+	stopped.state.textErrors[textPathFor('item:5')] = 401;
 	const saved: Progress[] = [];
 	await assert.rejects(stopped.run({ fullText: true, save: async (progress) => void saved.push(progress) }));
 	assert.equal(saved.at(-1)?.texts.length, 5);
@@ -316,6 +367,7 @@ test('pairing again during a sync stops its writes and its saves', async () => {
 test('a graph switch or revoked key still stops everything', async () => {
 	for (const cause of [new StopSync('switched'), new ApiError('revoked', 401)]) {
 		const writer: NoteWriter = {
+			...library,
 			exists: () => true,
 			write: async () => Promise.reject(cause),
 			writeText: async () => {},
@@ -347,7 +399,7 @@ test('only the allowance and being offline stop the text queue', async () => {
 });
 
 test('text is fetched again when its version changes', async () => {
-	const at = (textVersion: string) => [note({ key: 'item:a', textPath: '/api/t', textVersion })];
+	const at = (textVersion: string) => [note({ key: 'item:a', textPath: textPathFor('item:a'), textVersion })];
 	const f = feed({ p1: at('v1'), end: [] });
 	await f.run({ fullText: true });
 	const again = async (textVersion: string) => {
@@ -363,7 +415,7 @@ test('text is fetched again when its version changes', async () => {
 });
 
 test('a version that changes during one sync is the one recorded', async () => {
-	const at = (textVersion: string) => [note({ key: 'item:a', textPath: '/api/t', textVersion })];
+	const at = (textVersion: string) => [note({ key: 'item:a', textPath: textPathFor('item:a'), textVersion })];
 	const f = feed({ p1: at('v1'), p2: at('v2') });
 	await f.run({ fullText: true });
 	assert.equal(f.state.etags.length, 1);
@@ -371,13 +423,13 @@ test('a version that changes during one sync is the one recorded', async () => {
 });
 
 test('resync asks by ETag, and not at all for the version already saved', async () => {
-	const v1 = note({ key: 'item:a', textPath: '/api/t', textVersion: 'v1' });
+	const v1 = note({ key: 'item:a', textPath: textPathFor('item:a'), textVersion: 'v1' });
 	const f = feed({ p1: [v1] });
 	await f.run({ fullText: true });
 	await f.run({ cursor: '', fullText: true, refetchText: true });
 	assert.equal(f.state.etags.length, 1);
 
-	const old = feed({ p1: [note({ key: 'item:a', textPath: '/api/t' })] });
+	const old = feed({ p1: [note({ key: 'item:a', textPath: textPathFor('item:a') })] });
 	await old.run({ fullText: true });
 	old.state.unchanged = true;
 	await old.run({ cursor: '', fullText: true, refetchText: true });
@@ -393,6 +445,7 @@ test('resync asks by ETag, and not at all for the version already saved', async 
 test('only asks for the real key behind the one the notes app holds', async () => {
 	const f = feed({ p1: [note({ key: 'a\nb' })] });
 	const writer: NoteWriter = {
+		...library,
 		exists: () => true,
 		write: async () => ({ status: 'updated', link: 'x', highlights: 0 }),
 		writeText: async () => {},
@@ -402,4 +455,97 @@ test('only asks for the real key behind the one the notes app holds', async () =
 	assert.ok((await f.run({ writer, only: idValue('a\nb') })).found);
 	assert.deepEqual(f.state.notesAsked, ['a\nb']);
 	assert.deepEqual(f.state.asked, []);
+});
+
+const plainItem = note({ key: 'item:p', highlights: [], textPath: textPathFor('item:p') });
+
+test('"Sync all items" takes every Item, full text only those with Highlights, and neither makes an empty Highlight Note', async () => {
+	const all = setup([[a, plainItem]], { allItems: true, scope: '' });
+	const result = await all.run();
+	assert.deepEqual(all.written, ['item:a']);
+	assert.deepEqual(all.texts, ['item:a', 'item:p']);
+	assert.deepEqual(result.links, ['item:a']);
+	assert.equal(result.created, 3);
+	const full = setup([[a, plainItem]], { fullText: true, scope: '' });
+	await full.run();
+	assert.deepEqual(full.texts, ['item:a']);
+});
+
+test('with nothing turned on, a sync asks for nothing and saves nothing', async () => {
+	for (const only of [undefined, 'item:a']) {
+		const s = setup([[a]], { highlights: false, only });
+		const result = await s.run();
+		assert.ok(result.off);
+		assert.deepEqual([s.cursors, s.asked, s.saved, s.written], [[], [], [], []]);
+	}
+});
+
+test('turning "Sync all items" off drops the queued texts of Items without Highlights', async () => {
+	const pendingText = [
+		{ key: 'item:a', version: null, failures: 0, highlighted: true },
+		{ key: 'item:p', version: null, failures: 0, highlighted: false }
+	];
+	const s = setup([[]], { fullText: true, scope: 'highlights fullText allItems', pendingText }, ['item:a', 'item:p']);
+	await s.run();
+	assert.deepEqual(s.texts, ['item:a']);
+	assert.deepEqual(s.saved.at(-1)?.pendingText, []);
+	assert.equal(s.saved.at(-1)?.scope, 'highlights fullText');
+});
+
+test('an interrupted walk carries on by its cursor, without starting over', async () => {
+	const c = note({ key: 'item:c', textPath: textPathFor('item:c') });
+	const f = feed({ p1: [a], p2: [c] });
+	let pages = 0;
+	let kept: Progress | undefined;
+	await assert.rejects(
+		f.run({
+			allItems: true,
+			save: async (progress) => {
+				pages += 1;
+				if (pages > 1) throw new StopSync('closed');
+				kept = structuredClone(progress);
+			}
+		}),
+		StopSync
+	);
+	assert.deepEqual([kept?.cursor, kept?.scope], ['p2', 'highlights fullText allItems']);
+	await f.run({ ...kept, allItems: true });
+	assert.deepEqual(f.state.asked, ['', 'p2', 'p2']);
+	// What was queued before the interruption is fetched too.
+	assert.deepEqual([...f.state.texts], ['item:a', 'item:c']);
+});
+
+test('a removal that failed is tried again, even when the server no longer has the Item', async () => {
+	const removed = note({ key: 'item:a', removed: true, highlights: [] });
+	const f = feed({ p1: [removed] });
+	let broken = true;
+	const taken: string[] = [];
+	const writer: NoteWriter = {
+		...library,
+		exists: () => false,
+		write: async () => assert.fail('a deleted Item with no Highlights gets no Highlight Note'),
+		removeLibrary: async (key) => {
+			if (broken) throw new Error('locked');
+			taken.push(key);
+			return 'updated';
+		},
+		writeText: async () => {},
+		hasText: () => false
+	};
+	await f.run({ writer, allItems: true });
+	assert.equal(f.progress().failed[0].removed, true);
+	assert.deepEqual(readFailed(f.progress().failed), f.progress().failed);
+	broken = false;
+	const gone = feed({ end: [] });
+	await gone.run({ writer, allItems: true, cursor: 'end', failed: f.progress().failed });
+	assert.deepEqual(taken, ['item:a']);
+	assert.deepEqual(gone.progress().failed, []);
+});
+
+test('a Highlight Note that cannot be written does not hold back the Library Note', async () => {
+	const f = feed({ p1: [a] });
+	f.state.broken.add('item:a');
+	const result = await f.run({ allItems: true });
+	assert.equal(result.failed, 1);
+	assert.deepEqual([...f.state.texts], ['item:a']);
 });

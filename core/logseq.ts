@@ -1,6 +1,7 @@
 // How a Highlight Page reads and changes in a Logseq file graph. Pure: the plugin carries out the
 // operations. Property lines are `key:: value`, as Logseq stores them.
-import { EMPTY_NOTICE, ID_PROPERTY, REMOVED_NOTICE } from './markdown.ts';
+import { HIGHLIGHTS_LINK } from './library.ts';
+import { EMPTY_NOTICE, ID_PROPERTY, REMOVED_NOTICE, TEXT_ID_PROPERTY, noteStatus, ownStatus } from './markdown.ts';
 import { record } from './parse.ts';
 import { highlightColor, type Renderer } from './templates.ts';
 import type { DeletedHighlights, SyncedNote } from './types.ts';
@@ -10,6 +11,8 @@ export const NOTE_PROPERTY = 'readmeliora-note';
 export const HEADER_PROPERTY = 'readmeliora-header';
 export const DELETED_PROPERTY = 'readmeliora-deleted';
 export const FULL_TEXT_PROPERTY = 'readmeliora-fulltext';
+/** On the block that stands in for the text, holding a hash of what it was written as. */
+export const PLACEHOLDER_PROPERTY = 'readmeliora-placeholder';
 
 const PROPERTY_LINE = /^([A-Za-z0-9_-]+):: ?(.*)$/;
 
@@ -123,8 +126,19 @@ export function pageProperties(note: SyncedNote, server: string): Map<string, st
 	set('word-count', note.wordCount === null ? null : String(note.wordCount));
 	set('readmeliora', note.path ? server + note.path : null);
 	set('readmeliora-removed', note.removed ? 'true' : null);
+	set('status', noteStatus(note));
 	return properties;
 }
+
+/** A Library Page's properties: a Highlight Page's, with its own id. */
+export function libraryProperties(note: SyncedNote, server: string): Map<string, string> {
+	const properties = pageProperties(note, server);
+	properties.delete(ID_PROPERTY);
+	properties.delete('readmeliora-removed');
+	return new Map([[TEXT_ID_PROPERTY, idValue(note.key)], ...properties]);
+}
+
+export const LIBRARY_PROPERTIES = [TEXT_ID_PROPERTY, ...PAGE_PROPERTIES.filter((name) => name !== ID_PROPERTY && name !== 'readmeliora-removed')];
 
 export interface DesiredBlock {
 	id: string;
@@ -300,8 +314,14 @@ export function changedCount(operations: Operation[]): number {
 }
 
 /** The page's properties block with the plugin's values, or null when it already says so. */
-export function updatedProperties(existing: string, properties: Map<string, string>): string | null {
-	const next = mergeBlock(existing, splitBlock(existing).body, properties, PAGE_PROPERTIES);
+export function updatedProperties(existing: string, properties: Map<string, string>, managed = PAGE_PROPERTIES): string | null {
+	const wanted = new Map(properties);
+	let owned = managed;
+	// `status` is a name people use themselves, so theirs is left as it is. As with Obsidian, one already
+	// there only goes when the Item was deleted.
+	if (!ownStatus(splitBlock(existing).properties.get('status'))) wanted.delete('status');
+	else if (wanted.has('status') || wanted.has('readmeliora-removed')) owned = [...managed, 'status'];
+	const next = mergeBlock(existing, splitBlock(existing).body, wanted, owned);
 	return sameBlock(existing, next) ? null : next;
 }
 
@@ -457,6 +477,68 @@ export interface FullTextPlan {
 	add: string | null;
 }
 
+/** Whether a block is the parent of a full text, as it was written. */
+function untouchedText(block: Block): boolean {
+	const { body, properties } = splitBlock(block.content);
+	return (
+		body === 'Full text' &&
+		[...properties.keys()].every((name) => name === FULL_TEXT_PROPERTY || name === 'collapsed') &&
+		block.children.every(
+			(c) => !c.children.length && [...splitBlock(c.content).properties.keys()].every((name) => name === 'collapsed')
+		) &&
+		textHash(block.children.map((c) => c.content)) === properties.get(FULL_TEXT_PROPERTY)
+	);
+}
+
+function untouchedPlaceholder(block: Block): boolean {
+	const { properties } = splitBlock(block.content);
+	return (
+		!block.children.length &&
+		[...properties.keys()].every((name) => name === PLACEHOLDER_PROPERTY || name === 'collapsed') &&
+		textHash([block.content]) === properties.get(PLACEHOLDER_PROPERTY)
+	);
+}
+
+/**
+ * How the block standing in for the text changes: `body` is what it should say, or null once the text is
+ * there. One the user has added to becomes theirs.
+ */
+export function planPlaceholder(blocks: Block[], body: string | null): FullTextPlan {
+	const plan: FullTextPlan = { remove: [], release: [], add: null };
+	const hash = body === null ? null : textHash([body]);
+	let there = false;
+	for (const block of blocks) {
+		const parts = splitBlock(block.content);
+		const recorded = parts.properties.get(PLACEHOLDER_PROPERTY);
+		if (recorded === undefined) continue;
+		if (!there && recorded === hash) there = true;
+		else if (untouchedPlaceholder(block)) plan.remove.push(block.uuid);
+		else {
+			parts.properties.delete(PLACEHOLDER_PROPERTY);
+			plan.release.push({ uuid: block.uuid, content: joinBlock(parts.body, parts.properties) });
+		}
+	}
+	if (body !== null && hash !== null && !there) plan.add = joinBlock(body, new Map([[PLACEHOLDER_PROPERTY, hash]]));
+	return plan;
+}
+
+export const hasFullText = (blocks: Block[]): boolean =>
+	blocks.some((block) => splitBlock(block.content).properties.has(FULL_TEXT_PROPERTY));
+
+/**
+ * Whether a Library Page holds nothing of the user's: its properties are the plugin's, and every other
+ * block is empty or as the plugin wrote it.
+ */
+export function pageIsUntouched(blocks: Block[]): boolean {
+	const [first, ...rest] = blocks;
+	if (!first || first.children.length) return false;
+	const { body, properties } = splitBlock(first.content);
+	const owned = new Set([...LIBRARY_PROPERTIES, 'status', HIGHLIGHTS_LINK, 'collapsed']);
+	if (body || !properties.has(TEXT_ID_PROPERTY) || !ownStatus(properties.get('status'))) return false;
+	if ([...properties.keys()].some((name) => !owned.has(name))) return false;
+	return rest.every((block) => (!block.content.trim() && !block.children.length) || untouchedText(block) || untouchedPlaceholder(block));
+}
+
 /** How a full text page's blocks change. The parent's property records what was written under it. */
 export function planFullText(blocks: Block[], paragraphs: string[]): FullTextPlan {
 	const plan: FullTextPlan = { remove: [], release: [], add: null };
@@ -467,13 +549,7 @@ export function planFullText(blocks: Block[], paragraphs: string[]): FullTextPla
 	}
 	for (const block of old) {
 		const { body, properties } = splitBlock(block.content);
-		const untouched =
-			body === 'Full text' &&
-			block.children.every(
-				(c) => !c.children.length && [...splitBlock(c.content).properties.keys()].every((name) => name === 'collapsed')
-			) &&
-			textHash(block.children.map((c) => c.content)) === properties.get(FULL_TEXT_PROPERTY);
-		if (untouched) plan.remove.push(block.uuid);
+		if (untouchedText(block)) plan.remove.push(block.uuid);
 		else {
 			properties.delete(FULL_TEXT_PROPERTY);
 			plan.release.push({ uuid: block.uuid, content: joinBlock(body, properties) });

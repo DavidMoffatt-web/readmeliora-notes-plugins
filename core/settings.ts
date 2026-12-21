@@ -26,21 +26,42 @@ export function templateSetting(stored: unknown, fallback: string): string {
 const entries = (value: unknown) => (Array.isArray(value) ? value.map(record) : []);
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 
+// A library has thousands of Items and this is saved often, so each is a short list: the Item's id (its
+// key without `item:`) first.
+const ITEM = 'item:';
+const rows = (value: unknown): unknown[][] => (Array.isArray(value) ? value.filter((row): row is unknown[] => Array.isArray(row)) : []);
+
+export function packPendingText(pending: PendingText[]): (string | number)[][] {
+	return pending.map((entry) => [entry.key.slice(ITEM.length), entry.version ?? '', entry.failures, entry.highlighted ? 1 : 0]);
+}
+
 export function readPendingText(value: unknown): PendingText[] {
-	return entries(value)
-		.map((entry) => ({
-			key: text(entry.key),
-			path: text(entry.path),
-			version: text(entry.version) || null,
-			failures: typeof entry.failures === 'number' ? entry.failures : 0
-		}))
-		.filter((entry) => entry.key && entry.path);
+	return rows(value)
+		.filter(([id]) => text(id))
+		.map(([id, version, failures, highlighted]) => ({
+			key: ITEM + text(id),
+			version: text(version) || null,
+			failures: typeof failures === 'number' ? failures : 0,
+			highlighted: highlighted === 1
+		}));
+}
+
+/** The ETag is left out when it is the version, as it usually is. */
+export function packTexts(texts: TextState[]): string[][] {
+	return texts.map(({ key, version, etag }) => {
+		const id = key.slice(ITEM.length);
+		return etag === version ? [id, version] : [id, version, etag];
+	});
 }
 
 export function readTexts(value: unknown): TextState[] {
-	return entries(value)
-		.map((entry) => ({ key: text(entry.key), version: text(entry.version), etag: text(entry.etag) }))
-		.filter((entry) => entry.key);
+	return rows(value)
+		.filter(([id]) => text(id))
+		.map(([id, version, etag]) => ({
+			key: ITEM + text(id),
+			version: text(version),
+			etag: typeof etag === 'string' ? etag : text(version)
+		}));
 }
 
 export function readFailed(value: unknown): FailedNote[] {
@@ -49,7 +70,8 @@ export function readFailed(value: unknown): FailedNote[] {
 			key: text(entry.key),
 			// 0.3.0 entries held a cursor instead, so they are due at once.
 			tries: typeof entry.tries === 'number' ? entry.tries : 0,
-			triedAt: text(entry.triedAt)
+			triedAt: text(entry.triedAt),
+			...(entry.removed === true ? { removed: true } : {})
 		}))
 		.filter((entry) => entry.key);
 }

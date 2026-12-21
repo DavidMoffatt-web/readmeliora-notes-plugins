@@ -5,7 +5,7 @@ import { ID_PROPERTY, TEXT_ID_PROPERTY } from '../../core/markdown.ts';
 import { record } from '../../core/parse.ts';
 import { waitFor } from '../../core/ready.ts';
 import { DEFAULT_SERVER, pairingPage } from '../../core/settings.ts';
-import { dailyLine, failureLine, summary } from '../../core/summary.ts';
+import { NOTHING_ON, dailyLine, failureLine, summary } from '../../core/summary.ts';
 import { StopSync, pairingGuard, runSync } from '../../core/sync.ts';
 import { GraphWriter, currentGraph, findPages, pageBlocks } from './graph-writer.ts';
 import { fetchHttp } from './http.ts';
@@ -81,9 +81,11 @@ async function sync({ quiet, resync = false, only }: SyncRequest): Promise<void>
 			cursor: state.cursor,
 			pendingText: state.pendingText,
 			texts: state.texts,
-			textBackfilled: state.textBackfilled,
+			scope: state.scope,
 			failed: state.failed,
+			highlights: settings.highlights,
 			fullText: settings.fullText,
+			allItems: settings.allItems,
 			refetchText: resync,
 			only,
 			manual: !quiet,
@@ -92,11 +94,15 @@ async function sync({ quiet, resync = false, only }: SyncRequest): Promise<void>
 				saveGraphState(here, progress);
 			}
 		});
+		if (result.off) {
+			if (!quiet) message(NOTHING_ON, 'warning');
+			return;
+		}
 		if (writer.renderer.error) message(writer.renderer.error, 'warning');
 		const failures = failureLine(result);
 		if (failures && (!quiet || result.newFailures)) message(failures, 'warning');
 		if (only) {
-			if (!failures) message(result.found ? 'page resynced.' : 'this page has no highlights in ReadMeliora now.');
+			if (!failures) message(result.found ? 'page resynced.' : 'there is nothing to resync this page with.');
 			return;
 		}
 		stillPaired();
@@ -123,7 +129,7 @@ async function sync({ quiet, resync = false, only }: SyncRequest): Promise<void>
 	}
 }
 
-const forgotten = () => ({ deviceKey: '', deviceName: '', server: '', cursor: '', pendingText: [], texts: [], failed: [] });
+const forgotten = () => ({ deviceKey: '', deviceName: '', server: '', cursor: '', pendingText: [], texts: [], failed: [], scope: '' });
 
 async function pair(code: string): Promise<void> {
 	const graph = await logseq.App.getCurrentGraph();
@@ -213,7 +219,7 @@ async function reset(): Promise<void> {
 			blocks: pageBlocks,
 			deletePage: (name) => logseq.Editor.deletePage(name)
 		});
-		saveGraphState(graph, { cursor: '', lastSyncAt: '', pendingText: [], texts: [], failed: [] });
+		saveGraphState(graph, { cursor: '', lastSyncAt: '', pendingText: [], texts: [], failed: [], scope: '' });
 		message(`deleted ${deleted} pages. The next sync makes them again; unpair to stop that.`);
 	} catch (cause) {
 		message(`reset did not finish. ${reason(cause)}`.trim(), 'error');
@@ -278,8 +284,11 @@ async function main(): Promise<void> {
 		// A Pairing Code is 8 characters; settings arrive as they are typed.
 		if (next.pairingCode !== previous.pairingCode && code.length === 8) void pair(code);
 		if (next.syncMinutes !== previous.syncMinutes) scheduleSync();
-		// Now, so the texts do not wait for the timer.
-		if (next.fullText === true && previous.fullText === false) void sync({ quiet: true });
+		// Now, so what was turned on does not wait for the timer.
+		if (['highlights', 'fullText', 'allItems'].some((key) => next[key] === true && previous[key] === false)) {
+			if (syncing) followUp = true;
+			else void sync({ quiet: true });
+		}
 		if (next.server !== previous.server) logseq.useSettingsSchema(schema(readSettings().server));
 	});
 	logseq.App.onCurrentGraphChanged(() => {

@@ -2,11 +2,11 @@ import { Notice, Plugin, type TFile } from 'obsidian';
 import { ApiError, createClient } from '../core/client.ts';
 import { ID_PROPERTY, TEXT_ID_PROPERTY } from '../core/markdown.ts';
 import { waitFor } from '../core/ready.ts';
-import { dailyLine, failureLine, summary } from '../core/summary.ts';
+import { NOTHING_ON, dailyLine, failureLine, summary } from '../core/summary.ts';
 import { pairingGuard, runSync } from '../core/sync.ts';
 import { appendToDailyNote } from './daily-note.ts';
 import { obsidianHttp } from './http.ts';
-import { DEFAULT_SETTINGS, readSettings, type ReadMelioraSettings } from './settings.ts';
+import { DEFAULT_SETTINGS, readSettings, storedSettings, type ReadMelioraSettings } from './settings.ts';
 import { ReadMelioraSettingTab } from './settings-tab.ts';
 import { VaultWriter } from './vault-sync.ts';
 
@@ -24,7 +24,7 @@ export default class ReadMelioraPlugin extends Plugin {
 	disconnected = false;
 	private syncTimer: number | null = null;
 	private syncing = false;
-	/** Paired again during a sync, so the new pairing is synced next. */
+	/** Paired again, or more turned on, during a sync, so another follows it. */
 	private followUp = false;
 	/** Resolves once Obsidian has read the vault's properties, which finding notes by id needs. */
 	private indexed: Promise<void> = Promise.resolve();
@@ -89,7 +89,7 @@ export default class ReadMelioraPlugin extends Plugin {
 		this.clearSyncTimer();
 	}
 
-	/** The ReadMeliora note a file belongs to: a Highlight Note or its full text. */
+	/** The ReadMeliora note a file belongs to: a Highlight Note or a Library Note. */
 	private noteKey(file: TFile): string | null {
 		const frontMatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
 		const key: unknown = frontMatter?.[ID_PROPERTY] ?? frontMatter?.[TEXT_ID_PROPERTY];
@@ -101,7 +101,7 @@ export default class ReadMelioraPlugin extends Plugin {
 	}
 
 	async saveSettings(): Promise<void> {
-		await this.saveData(this.settings);
+		await this.saveData(storedSettings(this.settings));
 	}
 
 	/** Restarts the automatic sync timer from the current interval setting. */
@@ -133,8 +133,14 @@ export default class ReadMelioraPlugin extends Plugin {
 		this.settings.pendingText = [];
 		this.settings.texts = [];
 		this.settings.failed = [];
+		this.settings.scope = '';
 		this.disconnected = false;
 		await this.saveSettings();
+		this.syncSoon();
+	}
+
+	/** Syncs now, or right after the sync that is running. */
+	syncSoon(): void {
 		if (this.syncing) this.followUp = true;
 		else void this.sync({ quiet: false });
 	}
@@ -157,6 +163,7 @@ export default class ReadMelioraPlugin extends Plugin {
 		this.settings.pendingText = [];
 		this.settings.texts = [];
 		this.settings.failed = [];
+		this.settings.scope = '';
 		await this.saveSettings();
 	}
 
@@ -193,9 +200,11 @@ export default class ReadMelioraPlugin extends Plugin {
 				cursor: this.settings.cursor,
 				pendingText: this.settings.pendingText,
 				texts: this.settings.texts,
-				textBackfilled: this.settings.textBackfilled,
+				scope: this.settings.scope,
 				failed: this.settings.failed,
+				highlights: this.settings.highlights,
 				fullText: this.settings.fullText,
+				allItems: this.settings.allItems,
 				refetchText: resync,
 				only,
 				manual: !quiet,
@@ -205,12 +214,16 @@ export default class ReadMelioraPlugin extends Plugin {
 					await this.saveSettings();
 				}
 			});
+			if (result.off) {
+				if (!quiet) new Notice(`ReadMeliora: ${NOTHING_ON}`);
+				return;
+			}
 			if (writer.renderer.error) new Notice(`ReadMeliora: ${writer.renderer.error}`, 10_000);
 			const failures = failureLine(result);
 			if (failures && (!quiet || result.newFailures)) new Notice(`ReadMeliora: ${failures}`, 10_000);
 			if (only) {
 				if (failures) return;
-				new Notice(result.found ? 'ReadMeliora: note resynced.' : 'ReadMeliora: this note has no highlights in ReadMeliora now.');
+				new Notice(result.found ? 'ReadMeliora: note resynced.' : 'ReadMeliora: there is nothing to resync this note with.');
 				return;
 			}
 			stillPaired();

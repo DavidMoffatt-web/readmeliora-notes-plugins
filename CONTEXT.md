@@ -1,6 +1,6 @@
 # ReadMeliora plugins for Obsidian and Logseq
 
-Brings a user's ReadMeliora Highlights into an Obsidian vault or a Logseq graph, one note or page per Item, kept up to date in one direction: ReadMeliora to the notes app. Terms shared with ReadMeliora keep ReadMeliora's meaning.
+Brings a user's ReadMeliora Highlights, and optionally their Items with their text, into an Obsidian vault or a Logseq graph, kept up to date in one direction: ReadMeliora to the notes app. Terms shared with ReadMeliora keep ReadMeliora's meaning.
 
 ## Language
 
@@ -48,8 +48,12 @@ _Avoid_: Obsidian account, workspace
 The note in a Vault for one Item (or one Page Highlight's page) that holds its Highlights.
 _Avoid_: Article note, export file
 
+**Library Note**:
+The note in a Vault for one Item that holds its details and text.
+_Avoid_: Full text note, article file
+
 **Managed Section**:
-The part of a Highlight Note between the ReadMeliora markers, which the plugin rewrites; everything outside it belongs to the user.
+The part of a Highlight Note or Library Note between the ReadMeliora markers, which the plugin rewrites; everything outside it belongs to the user.
 _Avoid_: Generated block, sync region
 
 ### In the graph
@@ -61,6 +65,10 @@ _Avoid_: Logseq vault, database
 **Highlight Page**:
 The page in a Graph for one Item (or one Page Highlight's page) that holds its Highlights.
 _Avoid_: Article page, export page
+
+**Library Page**:
+The page in a Graph for one Item that holds its details and text.
+_Avoid_: Full text page
 
 **Highlight Block**:
 The block on a Highlight Page that holds one Highlight, found by its `readmeliora-highlight` property.

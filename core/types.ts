@@ -78,11 +78,12 @@ export interface ItemText {
 /** An Item whose full text is still to be fetched. */
 export interface PendingText {
 	key: string;
-	path: string;
 	/** The note's textVersion when it was queued. */
-	version?: string | null;
+	version: string | null;
 	/** Tries that failed for a reason other than the allowance or being offline. */
-	failures?: number;
+	failures: number;
+	/** Whether it had Highlights when queued: turning "Sync all items" off keeps only these. */
+	highlighted: boolean;
 }
 
 /** The full text already saved for a note. */
@@ -99,7 +100,9 @@ export interface FailedNote {
 	tries: number;
 	/** When it last failed (ISO time). */
 	triedAt: string;
+	/** Its Item was deleted, so the Library Note is still to be dealt with, even if the server has nothing for the key. */
+	removed?: boolean;
 }
 
-/** What happens to a Highlight in the notes app after it is deleted in ReadMeliora. */
+/** What happens to a Highlight or Library Note after it is deleted in ReadMeliora. */
 export type DeletedHighlights = 'remove' | 'keep';

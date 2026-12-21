@@ -1,6 +1,4 @@
 // File, page and folder names.
-import type { NoteType, SyncedNote } from './types.ts';
-
 const NAME_CHARACTERS = 100;
 /** A file name may be 255 bytes, and needs room for a number and `.md`. */
 const NAME_BYTES = 180;
@@ -39,30 +37,8 @@ export function cleanFolder(value: string, fallback = 'ReadMeliora'): string {
 	return parts.join('/') || fallback;
 }
 
-export const TYPE_FOLDERS: Record<NoteType, string> = {
-	article: 'Articles',
-	pdf: 'PDFs',
-	book: 'Books',
-	video: 'Videos',
-	email: 'Emails',
-	other: 'Other'
-};
-
-export const PAGE_FOLDER = 'Web pages';
-export const TEXT_FOLDER = 'Full text';
-
-/** The type folder for a new note, or null when its kind is not known. */
-export function typeFolder(note: SyncedNote): string | null {
-	if (note.kind === 'page') return PAGE_FOLDER;
-	return note.type ? TYPE_FOLDERS[note.type] : null;
-}
-
-/** Where a new note goes: the base folder, then its type folder when those are on. */
-export function folderFor(note: SyncedNote, base: string, typeFolders: boolean): string {
-	const folder = cleanFolder(base);
-	const sub = typeFolders ? typeFolder(note) : null;
-	return sub ? `${folder}/${sub}` : folder;
-}
+export const HIGHLIGHTS_FOLDER = 'Highlights';
+export const LIBRARY_FOLDER = 'Library';
 
 /** What is at a candidate name: nothing, the note being placed (by its id), or something else. */
 export type Occupant = 'free' | 'same' | 'taken';
@@ -82,8 +58,3 @@ export async function placeName(
 	}
 }
 
-/** The entry whose name matches, ignoring case, as the file systems Obsidian runs on mostly do. */
-export function findIgnoringCase<T extends { name: string }>(entries: readonly T[], name: string): T | undefined {
-	const wanted = name.toLowerCase();
-	return entries.find((entry) => entry.name.toLowerCase() === wanted);
-}

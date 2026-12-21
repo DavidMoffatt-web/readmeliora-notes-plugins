@@ -15,11 +15,16 @@ export function labelList(value: string): string[] {
 		.filter(Boolean);
 }
 
+/** The Label filter, which Highlight Notes and Library Notes share. */
+export function matchesLabels(note: SyncedNote, labels: string[]): boolean {
+	if (!labels.length) return true;
+	const wanted = new Set(labels.map((name) => name.toLowerCase()));
+	return note.labels.some((name) => wanted.has(name.toLowerCase()));
+}
+
+/** Whether a Highlight Note is made. */
 export function matchesFilter(note: SyncedNote, filter: NoteFilter): boolean {
-	if (filter.labels.length) {
-		const wanted = new Set(filter.labels.map((name) => name.toLowerCase()));
-		if (!note.labels.some((name) => wanted.has(name.toLowerCase()))) return false;
-	}
+	if (!matchesLabels(note, filter.labels)) return false;
 	if (filter.onlyWithNotes && !note.highlights.some((highlight) => highlight.note.trim())) return false;
 	return true;
 }

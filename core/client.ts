@@ -92,13 +92,14 @@ export function createClient(http: Http, server: string, key = '') {
 		async unpair(): Promise<void> {
 			await call('/api/devices/me', { method: 'DELETE' });
 		},
-		async highlights(cursor: string): Promise<SyncPage> {
-			const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
-			return parseSyncPage((await call(`/api/sync/highlights${query}`)).json);
+		/** `allItems` also covers Items with no Highlights. */
+		async highlights(cursor: string, allItems = false): Promise<SyncPage> {
+			const query = [allItems ? 'items=all' : '', cursor ? `cursor=${encodeURIComponent(cursor)}` : ''].filter(Boolean);
+			return parseSyncPage((await call(`/api/sync/highlights${query.length ? `?${query.join('&')}` : ''}`)).json);
 		},
 		/** One note as it is now, or null when ReadMeliora has nothing for this key. */
-		async note(key: string): Promise<SyncedNote | null> {
-			const response = await call(`/api/sync/highlights?note=${encodeURIComponent(key)}`);
+		async note(key: string, allItems = false): Promise<SyncedNote | null> {
+			const response = await call(`/api/sync/highlights?note=${encodeURIComponent(key)}${allItems ? '&items=all' : ''}`);
 			return parseSyncPage(response.json).notes.find((note) => note.key === key) ?? null;
 		},
 		async labels(): Promise<Label[]> {

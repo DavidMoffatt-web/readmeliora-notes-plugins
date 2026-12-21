@@ -12,6 +12,8 @@ import {
 	readFailed,
 	readPendingText,
 	readTexts,
+	packPendingText,
+	packTexts,
 	templateSetting
 } from '../../core/settings.ts';
 import { DEFAULT_HEADER_TEMPLATE, DEFAULT_NAME_TEMPLATE, LOGSEQ_HIGHLIGHT_TEMPLATE, type Templates } from '../../core/templates.ts';
@@ -20,11 +22,12 @@ import type { DeletedHighlights, FailedNote, PendingText, TextState } from '../.
 export interface Settings {
 	server: string;
 	folder: string;
-	typeFolders: boolean;
+	highlights: boolean;
 	syncMinutes: number;
 	deletedHighlights: DeletedHighlights;
 	filter: NoteFilter;
 	fullText: boolean;
+	allItems: boolean;
 	dailyNote: boolean;
 	templates: Templates;
 }
@@ -39,7 +42,7 @@ export interface GraphState {
 	lastSyncAt: string;
 	pendingText: PendingText[];
 	texts: TextState[];
-	textBackfilled: boolean;
+	scope: string;
 	failed: FailedNote[];
 }
 
@@ -61,19 +64,20 @@ const pairingDescription = (server: string) =>
 /** The settings page, whose Get a code button goes to `server`. */
 export const schema = (server: string): SettingSchemaDesc[] => [
 	setting('pairingCode', 'string', 'Pairing code', pairingDescription(server), ''),
-	setting('folder', 'string', 'Page namespace', 'New highlight pages are made under this. Pages you rename keep syncing.', 'ReadMeliora'),
-	setting('typeFolders', 'boolean', 'Namespaces by type', 'Put new pages under Articles, PDFs, Books, Videos, Emails, Web pages or Other.', true),
+	setting('folder', 'string', 'Page namespace', 'New pages are made under its Highlights and Library namespaces. Pages you rename keep syncing.', 'ReadMeliora'),
+	setting('highlights', 'boolean', 'Highlights', 'One page for each article with highlights, under Highlights.', true),
+	setting('fullText', 'boolean', 'Full text of highlighted articles', 'Saves those articles under Library. Always on while Sync all items is on.', false),
+	setting('allItems', 'boolean', 'Sync all items', 'Saves everything in your Inbox, Library and Archive under Library, with its text. Up to 1,000 texts a day; the rest follow on later days.', false),
 	setting('syncMinutes', 'enum', 'Sync automatically', 'Also syncs when Logseq opens, and whenever you run "Sync now".', 'Every 30 minutes', {
 		enumChoices: INTERVAL_LABELS,
 		enumPicker: 'select'
 	}),
-	setting('deletedHighlights', 'enum', 'Highlights deleted in ReadMeliora', 'remove: take the block out. keep: leave it, marked readmeliora-deleted.', 'remove', {
+	setting('deletedHighlights', 'enum', 'Deleted in ReadMeliora', "remove: take a deleted highlight's block out, and delete the Library page of a deleted article unless you have written on it. keep: leave both, the block marked readmeliora-deleted and the page with the status deleted.", 'remove', {
 		enumChoices: ['remove', 'keep'],
 		enumPicker: 'select'
 	}),
 	setting('labelFilter', 'string', 'Only these labels', 'Label names separated by commas. Empty means everything. Run "Resync all" after a change.', ''),
-	setting('onlyWithNotes', 'boolean', 'Only Items with notes', 'Leave out Items whose highlights have no notes. Run "Resync all" after a change.', false),
-	setting('fullText', 'boolean', 'Full article text', 'Save the whole article as a second page under "Full text", linked from its highlights page. Only for articles with highlights. Up to 1,000 a day; the rest follow on later days.', false),
+	setting('onlyWithNotes', 'boolean', 'Only Items with notes', 'Leave out highlight pages whose highlights have no notes; Library pages are not affected. Run "Resync all" after a change.', false),
 	setting('dailyNote', 'boolean', "Add syncs to today's journal", "After a sync that changes something, add one line to today's journal with links to the pages that changed.", false),
 	setting('nameTemplate', 'string', 'Page name template', `Empty uses the default, ${DEFAULT_NAME_TEMPLATE}. Nunjucks (Jinja2 syntax); variables are listed in the README.`, ''),
 	setting('headerTemplate', 'string', 'Header template', 'A block at the top of the page. Empty uses the default, which is none.', '', { inputAs: 'textarea' }),
@@ -88,11 +92,12 @@ export function readSettings(): Settings {
 	return {
 		server: cleanServer(text(stored.server)),
 		folder: cleanFolder(text(stored.folder)),
-		typeFolders: stored.typeFolders !== false,
+		highlights: stored.highlights !== false,
 		syncMinutes: SYNC_INTERVALS.find(([, label]) => label === stored.syncMinutes)?.[0] ?? 30,
 		deletedHighlights: stored.deletedHighlights === 'keep' ? 'keep' : 'remove',
 		filter: { labels: labelList(text(stored.labelFilter)), onlyWithNotes: stored.onlyWithNotes === true },
 		fullText: stored.fullText === true,
+		allItems: stored.allItems === true,
 		dailyNote: stored.dailyNote === true,
 		templates: {
 			name: templateSetting(stored.nameTemplate, DEFAULT_NAME_TEMPLATE),
@@ -117,7 +122,7 @@ export function graphState(graph: string): GraphState {
 			lastSyncAt: text(stored.lastSyncAt),
 			pendingText: readPendingText(stored.pendingText),
 			texts: readTexts(stored.texts),
-			textBackfilled: stored.textBackfilled === true,
+			scope: text(stored.scope),
 			failed: readFailed(stored.failed)
 		};
 		graphs.set(graph, state);
@@ -127,7 +132,9 @@ export function graphState(graph: string): GraphState {
 
 export function saveGraphState(graph: string, changes: Partial<GraphState>): void {
 	const state = Object.assign(graphState(graph), changes);
-	logseq.updateSettings({ graphs: { [graph]: { ...state } } });
+	// The per-Item lists are made small: a library has thousands, and this is saved often.
+	const stored = { ...state, pendingText: packPendingText(state.pendingText), texts: packTexts(state.texts) };
+	logseq.updateSettings({ graphs: { [graph]: stored } });
 }
 
 /** The settings with the server the graph paired with, which editing the address does not change. */

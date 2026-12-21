@@ -176,7 +176,8 @@ test('page properties', () => {
 		saved: '2026-10-01',
 		cover: 'https://x/c.jpg',
 		'word-count': '12',
-		readmeliora: `${SERVER}/app/library/abc`
+		readmeliora: `${SERVER}/app/library/abc`,
+		status: 'inbox'
 	});
 	const existing = 'readmeliora-id:: item:abc\nfull-title:: Old\nmine:: yes\nfull-text:: [[x]]\ncover:: https://old';
 	const next = updatedProperties(existing, pageProperties(note(), SERVER)) ?? '';

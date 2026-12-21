@@ -3,11 +3,11 @@ import { test } from 'node:test';
 import { ApiError, TIMEOUT_MS, createClient, type HttpRequest, type HttpResponse } from '../core/client.ts';
 import { labelList, matchesFilter } from '../core/filters.ts';
 import { formatJournalDate, journalDay } from '../core/journal.ts';
-import { cleanFolder, fileNameFor, findIgnoringCase, folderFor, placeName } from '../core/naming.ts';
+import { cleanFolder, fileNameFor, placeName } from '../core/naming.ts';
 import { parseSyncPage } from '../core/parse.ts';
-import { cleanServer, pairingPage, readPendingText, templateSetting } from '../core/settings.ts';
+import { cleanServer, packPendingText, packTexts, pairingPage, readPendingText, readTexts, templateSetting } from '../core/settings.ts';
 import { waitFor } from '../core/ready.ts';
-import { readSettings } from '../obsidian/settings.ts';
+import { readSettings, storedSettings } from '../obsidian/settings.ts';
 import { dailyLine, failureLine, summary } from '../core/summary.ts';
 import { highlight, note } from './fixtures.ts';
 
@@ -26,24 +26,12 @@ test('folders', () => {
 	assert.equal(cleanFolder('/Reading//Notes/'), 'Reading/Notes');
 	assert.equal(cleanFolder(' / '), 'ReadMeliora');
 	assert.equal(cleanFolder('../x'), 'x');
-	const types = { article: 'Articles', pdf: 'PDFs', book: 'Books', video: 'Videos', email: 'Emails', other: 'Other' } as const;
-	for (const [type, folder] of Object.entries(types)) {
-		assert.equal(folderFor(note({ type: type as keyof typeof types }), 'R', true), `R/${folder}`);
-	}
-	assert.equal(folderFor(note({ kind: 'page', type: null }), 'R', true), 'R/Web pages');
-	assert.equal(folderFor(note({ type: null }), 'R', true), 'R');
-	assert.equal(folderFor(note({ type: 'pdf' }), 'R', false), 'R');
 });
 
 test('a taken name gets a number, and the note already there is adopted', async () => {
 	const taken = new Set(['a', 'a 2']);
 	assert.deepEqual(await placeName('a', (name) => (taken.has(name) ? 'taken' : 'free')), { name: 'a 3', adopt: false });
 	assert.deepEqual(await placeName('a', (name) => (name === 'a' ? 'taken' : 'same')), { name: 'a 2', adopt: true });
-});
-
-test('names are compared ignoring case', () => {
-	assert.equal(findIgnoringCase([{ name: 'On Slow Mornings.md' }], 'on slow mornings.MD')?.name, 'On Slow Mornings.md');
-	assert.equal(findIgnoringCase([{ name: 'a.md' }], 'b.md'), undefined);
 });
 
 test('waiting ends when already ready, on the event, or after the time limit', async () => {
@@ -57,10 +45,28 @@ test('waiting ends when already ready, on the event, or after the time limit', a
 	assert.equal(unsubscribed, 2);
 });
 
-test('a fresh install has type folders, an upgrade from 0.2.0 does not', () => {
-	assert.equal(readSettings(null).typeFolders, true);
-	assert.equal(readSettings({ folder: 'R', deviceKey: 'k' }).typeFolders, false);
-	assert.equal(readSettings({ typeFolders: true }).typeFolders, true);
+test('highlight notes are on by default, the rest off', () => {
+	const fresh = readSettings(null);
+	assert.deepEqual([fresh.highlights, fresh.fullText, fresh.allItems, fresh.scope], [true, false, false, '']);
+	assert.equal(readSettings({ highlights: false }).highlights, false);
+});
+
+test('the per-Item state is stored compactly and reads back the same', () => {
+	const pendingText = [
+		{ key: 'item:a', version: '"v"', failures: 2, highlighted: true },
+		{ key: 'item:b', version: null, failures: 0, highlighted: false }
+	];
+	const texts = [
+		{ key: 'item:a', version: '"v"', etag: '"v"' },
+		{ key: 'item:b', version: '', etag: '"e"' },
+		{ key: 'item:c', version: 'v', etag: '' }
+	];
+	assert.deepEqual(packPendingText(pendingText), [['a', '"v"', 2, 1], ['b', '', 0, 0]]);
+	assert.deepEqual(packTexts(texts), [['a', '"v"'], ['b', '', '"e"'], ['c', 'v', '']]);
+	const stored: unknown = JSON.parse(JSON.stringify(storedSettings({ ...readSettings(null), pendingText, texts, scope: 'highlights' })));
+	const back = readSettings(stored);
+	assert.deepEqual([back.pendingText, back.texts, back.scope], [pendingText, texts, 'highlights']);
+	assert.deepEqual([readPendingText([{ key: 'item:a' }]), readTexts('junk')], [[], []]);
 });
 
 test('stored settings are checked field by field', () => {
@@ -72,7 +78,7 @@ test('stored settings are checked field by field', () => {
 		deletedHighlights: 'nuke',
 		labelFilter: ['a', 3],
 		onlyWithNotes: 'yes',
-		pendingText: [{ key: 'k', path: '/api/x', failures: 2 }, { key: 'no path' }, 4],
+		pendingText: [['k', '', 2], [''], 4],
 		texts: 'junk',
 		failed: [{ key: 'k', tries: 2, triedAt: 't' }, null],
 		cursor: {}
@@ -81,7 +87,7 @@ test('stored settings are checked field by field', () => {
 	assert.deepEqual([settings.deviceKey, settings.folder, settings.cursor], ['', 'ReadMeliora', '']);
 	assert.deepEqual([settings.syncMinutes, settings.deletedHighlights, settings.onlyWithNotes], [30, 'remove', false]);
 	assert.deepEqual(settings.labelFilter, ['a']);
-	assert.deepEqual(settings.pendingText, [{ key: 'k', path: '/api/x', version: null, failures: 2 }]);
+	assert.deepEqual(settings.pendingText, [{ key: 'item:k', version: null, failures: 2, highlighted: false }]);
 	assert.deepEqual([settings.texts, settings.failed], [[], [{ key: 'k', tries: 2, triedAt: 't' }]]);
 	assert.deepEqual(readPendingText(undefined), []);
 });
@@ -140,6 +146,12 @@ test('the client pairs without a key and sends it afterwards', async () => {
 	const feed = fakeHttp({ json: { cursor: 'n', notes: [] } });
 	await createClient(feed.http, 'https://s', 'key').highlights('a b');
 	assert.equal(feed.requests[0].url, 'https://s/api/sync/highlights?cursor=a%20b');
+	await createClient(feed.http, 'https://s', 'key').highlights('a b', true);
+	await createClient(feed.http, 'https://s', 'key').highlights('', true);
+	assert.deepEqual(feed.requests.slice(1).map((r) => r.url), [
+		'https://s/api/sync/highlights?items=all&cursor=a%20b',
+		'https://s/api/sync/highlights?items=all'
+	]);
 	assert.equal(feed.requests[0].headers.authorization, 'Bearer key');
 });
 
@@ -153,14 +165,26 @@ test('client errors carry the status and message, and the key stays on the serve
 	assert.equal(pairingPage(cleanServer('https://x/'), 'logseq'), 'https://x/app/settings/devices?pair=logseq');
 });
 
-test('the daily line', () => {
-	const result = { created: 1, updated: 1, highlights: 2, links: ['A', 'B', 'A'], found: true, failed: 0, newFailures: 0, failure: '' };
+const result = { off: false, created: 1, updated: 1, highlights: 2, links: ['A', 'B', 'A'], found: true, failed: 0, newFailures: 0, failure: '', waiting: 0 };
+
+test('the daily line and the summary', () => {
 	assert.equal(failureLine(result), null);
 	assert.equal(failureLine({ ...result, failed: 1, failure: 'Why.' }), '1 note could not be written and will be tried again. Why.');
 	assert.equal(dailyLine(result), 'Synced 2 highlights from ReadMeliora: [[A]], [[B]]');
 	assert.equal(dailyLine({ ...result, highlights: 0, links: ['A'] }), 'Synced changes from ReadMeliora: [[A]]');
 	assert.equal(dailyLine({ ...result, links: [] }), null);
 	assert.equal(summary(result), '1 new note, 1 updated.');
+	assert.equal(summary({ ...result, created: 0, updated: 0, waiting: 7 }), 'up to date. 7 texts are still to come.');
+	assert.equal(summary({ ...result, waiting: 1 }), '1 new note, 1 updated. 1 text is still to come.');
+	assert.match(summary({ ...result, off: true }), /turn on Highlights/);
+});
+
+test('the daily line has at most 20 links', () => {
+	const links = Array.from({ length: 23 }, (_, i) => `N${i}`);
+	const line = dailyLine({ ...result, links }) ?? '';
+	assert.equal(line.match(/\[\[/g)?.length, 20);
+	assert.match(line, /\[\[N19\]\] and 3 more$/);
+	assert.doesNotMatch(dailyLine({ ...result, links: links.slice(0, 20) }) ?? '', /more/);
 });
 
 test('journal dates', () => {
@@ -213,4 +237,6 @@ test('one note is asked for by its key, and only that note is taken', async () =
 	assert.equal((await client.note('page:a b&c'))?.key, 'page:a b&c');
 	assert.equal(await client.note('item:gone'), null);
 	assert.equal(urls[0], 'https://x/api/sync/highlights?note=page%3Aa%20b%26c');
+	await client.note('item:x', true);
+	assert.equal(urls.at(-1), 'https://x/api/sync/highlights?note=item%3Ax&items=all');
 });

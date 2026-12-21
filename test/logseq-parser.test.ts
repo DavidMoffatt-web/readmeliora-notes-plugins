@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
-import { desiredPage, planPage } from '../core/logseq.ts';
+import { desiredPage, joinBlock, libraryProperties, planPage, planPlaceholder } from '../core/logseq.ts';
+import { placeholder } from '../core/library.ts';
 import { LOGSEQ_HIGHLIGHT_TEMPLATE, Renderer } from '../core/templates.ts';
 import { SERVER, highlight, note } from './fixtures.ts';
 
@@ -57,4 +58,14 @@ test('an unclosed code fence does not swallow the properties', () => {
 	const [operation] = planPage([], desiredPage(n, SERVER, new Renderer({}, LOGSEQ_HIGHLIGHT_TEMPLATE)), 'remove');
 	assert.ok(operation.type === 'insert');
 	assert.equal(parse(operation.note ?? '').kinds[0], 'Property_Drawer');
+});
+
+test('Logseq reads a Library Page’s properties and its placeholder’s', () => {
+	const page = parse(joinBlock('', libraryProperties(note(), SERVER)));
+	assert.deepEqual(page.kinds, ['Property_Drawer']);
+	assert.match(JSON.stringify(page.parts[0]), /readmeliora-text-id.*status.*inbox/);
+	for (const textPath of ['/api/x', null]) {
+		const block = parse(planPlaceholder([], placeholder(note({ textPath }), SERVER).body).add ?? '');
+		assert.deepEqual(block.kinds, ['Property_Drawer', 'Paragraph']);
+	}
 });

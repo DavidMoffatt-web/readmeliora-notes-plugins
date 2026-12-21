@@ -8,17 +8,35 @@ const HIGHLIGHT = /^%% readmeliora:highlight (\S+) %%$/gm;
 
 /** The front matter property that ties a note to ReadMeliora, so the user can rename or move it. */
 export const ID_PROPERTY = 'readmeliora-id';
-/** The same for a full text note. */
+/** The same for a Library Note. */
 export const TEXT_ID_PROPERTY = 'readmeliora-text-id';
 export const REMOVED_NOTICE = '*This is no longer in ReadMeliora. Its highlights are kept here.*';
 export const EMPTY_NOTICE = '*No highlights left in ReadMeliora.*';
 export const DELETED_NOTICE = '*Deleted in ReadMeliora.*';
 
-const MARKER_LINE = /^[ \t]*%% readmeliora:(?:start|end|highlight \S+) %%[ \t\r]*$/gm;
+const MARKER_LINE = /^[ \t]*%% readmeliora:(?:start|end|highlight \S+|text \S+ \S+) %%[ \t\r]*$/gm;
 
 /** Stops a line of the user's text from reading as one of the plugin's markers. */
 export function escapeMarkers(text: string): string {
 	return text.replace(MARKER_LINE, (line) => line.replaceAll('%%', '\\%\\%'));
+}
+
+export type ItemStatus = 'inbox' | 'library' | 'archive';
+
+/** `deleted` is only ever set by the plugin, on a Library Note whose Item was deleted. */
+export const DELETED_STATUS = 'deleted';
+
+/** Where the Item is, as ReadMeliora's own lists have it: an unread Item not archived is in the Inbox. */
+export function noteStatus(note: SyncedNote): ItemStatus | null {
+	if (note.status === null) return null;
+	if (note.status === 'archive') return 'archive';
+	return note.read ? 'library' : 'inbox';
+}
+
+/** Whether a `status` property may be changed: it is empty, or holds a value the plugin sets. */
+export function ownStatus(value: unknown): boolean {
+	const own: unknown[] = [undefined, null, '', 'inbox', 'library', 'archive', DELETED_STATUS];
+	return own.includes(value);
 }
 
 /**
@@ -36,7 +54,11 @@ export function frontMatterFor(note: SyncedNote, server: string): Record<string,
 		'readmeliora-removed': note.removed || undefined,
 		[ID_PROPERTY]: note.key
 	};
-	// Only set when known, so a property of the user's with the same name is not deleted.
+	// Only set when known, so a property of the user's with the same name is not deleted. A deleted Item
+	// is nowhere any more, so there the one set before goes.
+	const status = noteStatus(note);
+	if (status) owned.status = status;
+	else if (note.removed) owned.status = undefined;
 	if (note.type) owned.type = note.type;
 	if (note.picture) owned.cover = note.picture;
 	if (note.wordCount !== null) owned['word-count'] = note.wordCount;
@@ -121,11 +143,6 @@ export function updateNote(content: string, note: SyncedNote, section: string, k
 	const after = content.slice(at.end);
 	const moved = kept.length ? `\n\n${kept.join('\n\n')}` : '';
 	return content.slice(0, at.start) + section + moved + after;
-}
-
-/** The Managed Section of a full text note. */
-export function textSection(markdown: string): string {
-	return `${START}\n\n${escapeMarkers(markdown.trim())}\n\n${END}`;
 }
 
 /** The full text as written to a note, saying so first when the server cut it short. */

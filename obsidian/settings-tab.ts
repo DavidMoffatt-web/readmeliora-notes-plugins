@@ -105,6 +105,43 @@ export class ReadMelioraSettingTab extends PluginSettingTab {
 			);
 	}
 
+	/** The three choices of what goes into the vault. */
+	private whatIsSaved(containerEl: HTMLElement): void {
+		const settings = this.plugin.settings;
+		const choice = (name: string, desc: string, value: boolean, disabled: boolean, change: (value: boolean) => void) =>
+			new Setting(containerEl)
+				.setName(name)
+				.setDesc(desc)
+				.addToggle((toggle) =>
+					toggle
+						.setValue(value)
+						.setDisabled(disabled)
+						.onChange(async (next) => {
+							change(next);
+							await this.plugin.saveSettings();
+							// Now, so what was turned on does not wait for the timer.
+							if (next && settings.deviceKey) this.plugin.syncSoon();
+							this.display();
+						})
+				);
+		choice('Highlights', 'One note for each article with highlights, in the Highlights folder.', settings.highlights, false, (value) => (settings.highlights = value));
+		// "Sync all items" includes it, so it shows on; what was chosen is kept.
+		choice(
+			'Full text of highlighted articles',
+			'Saves those articles in the Library folder.',
+			settings.fullText || settings.allItems,
+			settings.allItems,
+			(value) => (settings.fullText = value)
+		);
+		choice(
+			'Sync all items',
+			'Saves everything in your Inbox, Library and Archive in the Library folder, with its text. Up to 1,000 texts a day; the rest follow on later days.',
+			settings.allItems,
+			false,
+			(value) => (settings.allItems = value)
+		);
+	}
+
 	private template(name: string, desc: string, value: string, fallback: string, change: (value: string) => void): void {
 		new Setting(this.containerEl)
 			.setName(name)
@@ -175,7 +212,7 @@ export class ReadMelioraSettingTab extends PluginSettingTab {
 				})
 			);
 		}
-		this.toggle('Only Items with notes', 'Leave out Items whose highlights have no notes.', settings.onlyWithNotes, (value) => (settings.onlyWithNotes = value));
+		this.toggle('Only Items with notes', 'Leave out Highlight notes whose highlights have no notes. Library notes are not affected.', settings.onlyWithNotes, (value) => (settings.onlyWithNotes = value));
 		this.filterNote(containerEl);
 	}
 
@@ -189,7 +226,7 @@ export class ReadMelioraSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Folder')
-			.setDesc('New highlight notes are created here. Notes you move elsewhere keep syncing.')
+			.setDesc('New notes are created in its Highlights and Library folders. Notes you move elsewhere keep syncing.')
 			.addText((text) =>
 				text
 					.setPlaceholder('ReadMeliora')
@@ -199,12 +236,8 @@ export class ReadMelioraSettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					})
 			);
-		this.toggle(
-			'Folders by type',
-			'Put new notes in Articles, PDFs, Books, Videos, Emails, Web pages or Other inside the folder.',
-			settings.typeFolders,
-			(value) => (settings.typeFolders = value)
-		);
+
+		this.whatIsSaved(containerEl);
 
 		new Setting(containerEl)
 			.setName('Sync automatically')
@@ -219,12 +252,14 @@ export class ReadMelioraSettingTab extends PluginSettingTab {
 			});
 
 		new Setting(containerEl)
-			.setName('Highlights deleted in ReadMeliora')
-			.setDesc('Keep moves the highlight below the synced section, where it is yours to edit or delete.')
+			.setName('Deleted in ReadMeliora')
+			.setDesc(
+				'Remove takes a deleted highlight out of its note, and puts the Library note of a deleted article in the trash unless you have written in it. Keep leaves both: the highlight below the synced section, the Library note with the status "deleted".'
+			)
 			.addDropdown((dropdown) =>
 				dropdown
-					.addOption('remove', 'Remove from the note')
-					.addOption('keep', 'Keep in the note')
+					.addOption('remove', 'Remove')
+					.addOption('keep', 'Keep')
 					.setValue(settings.deletedHighlights)
 					.onChange(async (value) => {
 						settings.deletedHighlights = value === 'keep' ? 'keep' : 'remove';
@@ -234,16 +269,6 @@ export class ReadMelioraSettingTab extends PluginSettingTab {
 
 		this.filters(containerEl);
 
-		this.toggle(
-			'Full article text',
-			'Save the whole article as a second note in the "Full text" folder, linked from the "full-text" property of its highlights note. Only for articles with highlights. Up to 1,000 a day; the rest follow on later days.',
-			settings.fullText,
-			(value) => {
-				settings.fullText = value;
-				// Now, so the texts do not wait for the timer.
-				if (value && settings.deviceKey) void this.plugin.sync({ quiet: false });
-			}
-		);
 		this.toggle(
 			"Add syncs to today's daily note",
 			'After a sync that changes something, add one line to today\'s daily note with links to the notes that changed. Uses the Daily notes core plugin.',

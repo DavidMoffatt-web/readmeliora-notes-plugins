@@ -11,9 +11,9 @@ import {
 	managedSection,
 	replaceSection,
 	sectionBroken,
-	textSection,
 	updateNote
 } from '../core/markdown.ts';
+import { textSection } from '../core/library.ts';
 import { OBSIDIAN_HIGHLIGHT_TEMPLATE, Renderer } from '../core/templates.ts';
 import type { SyncedHighlight, SyncedNote } from '../core/types.ts';
 import { SERVER, highlight, note } from './fixtures.ts';
@@ -76,7 +76,8 @@ test('the default templates write what 0.2.0 wrote', () => {
 
 test('front matter keeps the 0.2.0 properties and adds type, cover and word count only when known', () => {
 	const old = frontMatterFor(note(), SERVER);
-	assert.deepEqual(Object.keys(old), ['title', 'source', 'site', 'saved', 'labels', 'readmeliora', 'readmeliora-removed', 'readmeliora-id']);
+	assert.deepEqual(Object.keys(old), ['title', 'source', 'site', 'saved', 'labels', 'readmeliora', 'readmeliora-removed', 'readmeliora-id', 'status']);
+	assert.equal(old.status, 'inbox');
 	assert.equal(old.saved, '2026-10-01');
 	assert.equal(old['readmeliora-removed'], undefined);
 	const full = frontMatterFor(note({ type: 'pdf', picture: 'https://x/y.jpg', wordCount: 0 }), SERVER);

@@ -1,19 +1,29 @@
-import { TFile, TFolder, getFrontMatterInfo, normalizePath, parseYaml, type App } from 'obsidian';
+import { TFile, TFolder, getFrontMatterInfo, normalizePath, parseYaml, type App, type TAbstractFile } from 'obsidian';
 import type { Client } from '../core/client.ts';
 import {
+	FULL_TEXT_LINK,
+	HIGHLIGHTS_LINK,
+	libraryFrontMatter,
+	nothingOfTheirs,
+	readTextSection,
+	replaceTextSection,
+	textSection,
+	withDeletedNotice,
+	withPlaceholder
+} from '../core/library.ts';
+import {
+	DELETED_STATUS,
 	ID_PROPERTY,
 	TEXT_ID_PROPERTY,
 	changedHighlights,
-	findSection,
 	frontMatterFor,
 	fullText,
 	managedSection,
-	replaceSection,
+	ownStatus,
 	sectionBroken,
-	textSection,
 	updateNote
 } from '../core/markdown.ts';
-import { TEXT_FOLDER, cleanFolder, findIgnoringCase, folderFor, placeName } from '../core/naming.ts';
+import { HIGHLIGHTS_FOLDER, LIBRARY_FOLDER, cleanFolder, placeName } from '../core/naming.ts';
 import { record } from '../core/parse.ts';
 import { StopSync, type NoteWriter, type WriteOutcome } from '../core/sync.ts';
 import { OBSIDIAN_HIGHLIGHT_TEMPLATE, Renderer } from '../core/templates.ts';
@@ -21,7 +31,6 @@ import type { ItemText, SyncedNote } from '../core/types.ts';
 import type { ReadMelioraSettings } from './settings.ts';
 
 const IMAGE_PREFIX = 'readmeliora-';
-const FULL_TEXT_PROPERTY = 'full-text';
 
 const IMAGE_TYPES: Record<string, string> = {
 	'image/png': 'png',
@@ -33,7 +42,13 @@ const IMAGE_TYPES: Record<string, string> = {
 const brokenMessage = (file: TFile) =>
 	`"${file.basename}" has a ReadMeliora start marker but no end marker, so it was left alone. Put "%% readmeliora:end %%" back on its own line, or delete the start marker.`;
 
-/** Writes Highlight Notes into the vault. Made anew for each sync. */
+/** A folder and what it holds by lower-case name, as the file systems Obsidian runs on mostly ignore case. */
+interface Folder {
+	folder: TFolder;
+	children: Map<string, TAbstractFile>;
+}
+
+/** Writes Highlight Notes and Library Notes into the vault. Made anew for each sync. */
 export class VaultWriter implements NoteWriter {
 	private readonly app: App;
 	private readonly client: Client;
@@ -41,7 +56,12 @@ export class VaultWriter implements NoteWriter {
 	/** Throws when nothing more may be written. */
 	private readonly check: () => void;
 	private readonly notesByKey = new Map<string, TFile>();
+	/** Library Notes. */
 	private readonly textsByKey = new Map<string, TFile>();
+	/** The id of every note found or made, so a taken name is known without reading the file. */
+	private readonly ids = new Map<TFile, string>();
+	/** Folders looked into, so placing a note does not go through all their files again. */
+	private readonly folders = new Map<string, Folder>();
 	/** Screenshots already saved, by Highlight id. */
 	private readonly imagesById = new Map<string, TFile>();
 	readonly renderer: Renderer;
@@ -65,8 +85,14 @@ export class VaultWriter implements NoteWriter {
 				const frontMatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
 				const key: unknown = frontMatter?.[ID_PROPERTY];
 				const textKey: unknown = frontMatter?.[TEXT_ID_PROPERTY];
-				if (typeof key === 'string' && !this.notesByKey.has(key)) this.notesByKey.set(key, file);
-				if (typeof textKey === 'string' && !this.textsByKey.has(textKey)) this.textsByKey.set(textKey, file);
+				if (typeof key === 'string') {
+					this.ids.set(file, `${ID_PROPERTY} ${key}`);
+					if (!this.notesByKey.has(key)) this.notesByKey.set(key, file);
+				}
+				if (typeof textKey === 'string') {
+					this.ids.set(file, `${TEXT_ID_PROPERTY} ${textKey}`);
+					if (!this.textsByKey.has(textKey)) this.textsByKey.set(textKey, file);
+				}
 			} else if (file.basename.startsWith(IMAGE_PREFIX)) {
 				this.imagesById.set(file.basename.slice(IMAGE_PREFIX.length, IMAGE_PREFIX.length + 36), file);
 			}
@@ -88,7 +114,7 @@ export class VaultWriter implements NoteWriter {
 		let file = this.current(this.notesByKey, note.key);
 		let path = file?.path;
 		if (!path) {
-			const folder = folderFor(note, this.settings.folder, this.settings.typeFolders);
+			const folder = `${cleanFolder(this.settings.folder)}/${HIGHLIGHTS_FOLDER}`;
 			const placed = await this.place(folder, this.renderer.name(note, server), ID_PROPERTY, note.key);
 			path = placed.path;
 			file = placed.file;
@@ -107,16 +133,12 @@ export class VaultWriter implements NoteWriter {
 			await this.app.vault.process(file, (content) => updateNote(content, note, section, keep));
 			target = file;
 		} else {
-			target = await this.app.vault.create(path, `${section}\n`);
+			target = await this.create(path, `${section}\n`);
+			this.ids.set(target, `${ID_PROPERTY} ${note.key}`);
 			this.notesByKey.set(note.key, target);
 		}
-		const owned = frontMatterFor(note, server);
-		await this.app.fileManager.processFrontMatter(target, (frontMatter: Record<string, unknown>) => {
-			for (const [name, value] of Object.entries(owned)) {
-				if (value === undefined) delete frontMatter[name];
-				else frontMatter[name] = value;
-			}
-		});
+		await this.setProperties(target, frontMatterFor(note, server));
+		await this.link(note.key);
 		const after = await this.app.vault.read(target);
 		return {
 			status: !file ? 'created' : before === after ? 'unchanged' : 'updated',
@@ -125,47 +147,156 @@ export class VaultWriter implements NoteWriter {
 		};
 	}
 
-	async hasText(key: string): Promise<boolean> {
-		const file = this.current(this.textsByKey, key);
-		return !!file && findSection(await this.app.vault.cachedRead(file)) !== null;
+	hasLibrary(key: string): boolean {
+		return this.current(this.textsByKey, key) !== null;
 	}
 
-	/** Saves the full text as `<folder>/Full text/<name>` and links it from the Highlight Note. */
+	async writeLibrary(note: SyncedNote): Promise<WriteOutcome> {
+		this.check();
+		const { server } = this.settings;
+		let file = this.current(this.textsByKey, note.key);
+		let created = false;
+		if (!file) {
+			const folder = `${cleanFolder(this.settings.folder)}/${LIBRARY_FOLDER}`;
+			const placed = await this.place(folder, this.renderer.name(note, server), TEXT_ID_PROPERTY, note.key);
+			file = placed.file;
+			if (!file) {
+				file = await this.create(placed.path, `${withPlaceholder('', note, server)}`);
+				created = true;
+			}
+			this.ids.set(file, `${TEXT_ID_PROPERTY} ${note.key}`);
+			this.textsByKey.set(note.key, file);
+		}
+		const before = await this.app.vault.read(file);
+		if (sectionBroken(before)) throw new Error(brokenMessage(file));
+		this.check();
+		await this.app.vault.process(file, (content) => withPlaceholder(content, note, server));
+		await this.setProperties(file, libraryFrontMatter(note, server));
+		await this.link(note.key);
+		const after = await this.app.vault.read(file);
+		return {
+			status: created ? 'created' : before === after ? 'unchanged' : 'updated',
+			link: this.app.metadataCache.fileToLinktext(file, ''),
+			highlights: 0
+		};
+	}
+
+	async hasText(key: string): Promise<boolean> {
+		const file = this.current(this.textsByKey, key);
+		return !!file && readTextSection(await this.app.vault.cachedRead(file))?.state === 'text';
+	}
+
 	async writeText(key: string, text: ItemText): Promise<void> {
 		this.check();
-		const note = this.current(this.notesByKey, key);
-		if (!note) return;
-		const section = textSection(fullText(text, this.settings.server));
-		let file = this.current(this.textsByKey, key);
-		if (!file) {
-			const folder = `${cleanFolder(this.settings.folder)}/${TEXT_FOLDER}`;
-			const placed = await this.place(folder, note.basename, TEXT_ID_PROPERTY, key);
-			file = placed.file ?? (await this.app.vault.create(placed.path, `${section}\n`));
-			this.textsByKey.set(key, file);
-		}
+		const file = this.current(this.textsByKey, key);
+		if (!file) return;
 		if (sectionBroken(await this.app.vault.read(file))) throw new Error(brokenMessage(file));
-		await this.app.vault.process(file, (content) => replaceSection(content, section));
+		const section = textSection(fullText(text, this.settings.server));
+		await this.app.vault.process(file, (content) => replaceTextSection(content, section));
+	}
+
+	async removeLibrary(key: string): Promise<'updated' | 'unchanged'> {
+		this.check();
+		const file = this.current(this.textsByKey, key);
+		if (!file) return 'unchanged';
+		const before = await this.app.vault.read(file);
+		const { frontmatter, contentStart } = getFrontMatterInfo(before);
+		let properties: Record<string, unknown>;
+		try {
+			properties = record(parseYaml(frontmatter) as unknown);
+		} catch {
+			return 'unchanged';
+		}
+		// The metadata cache may be behind: a file that no longer carries the id is not ours to change.
+		if (properties[TEXT_ID_PROPERTY] !== key) return 'unchanged';
+		const remove = this.settings.deletedHighlights === 'remove';
+		if (remove && nothingOfTheirs(before.slice(contentStart), properties)) {
+			const note = this.current(this.notesByKey, key);
+			if (note) {
+				const link = this.linkTo(file, note);
+				await this.app.fileManager.processFrontMatter(note, (frontMatter: Record<string, unknown>) => {
+					if (frontMatter[FULL_TEXT_LINK] === link) delete frontMatter[FULL_TEXT_LINK];
+				});
+			}
+			this.check();
+			this.folders.get((file.parent?.path ?? '').toLowerCase())?.children.delete(file.name.toLowerCase());
+			await this.app.fileManager.trashFile(file);
+			this.textsByKey.delete(key);
+			return 'updated';
+		}
+		await this.app.vault.process(file, withDeletedNotice);
 		await this.app.fileManager.processFrontMatter(file, (frontMatter: Record<string, unknown>) => {
-			frontMatter.title = text.title;
-			if (text.url) frontMatter.source = text.url;
-			frontMatter[TEXT_ID_PROPERTY] = key;
+			if (ownStatus(frontMatter.status)) frontMatter.status = DELETED_STATUS;
+			// Kept because they wrote in it: without its id no sync touches it again.
+			if (remove) delete frontMatter[TEXT_ID_PROPERTY];
 		});
-		const link = `[[${this.app.metadataCache.fileToLinktext(file, note.path)}]]`;
-		await this.app.fileManager.processFrontMatter(note, (frontMatter: Record<string, unknown>) => {
-			frontMatter[FULL_TEXT_PROPERTY] = link;
+		if (remove) this.textsByKey.delete(key);
+		return (await this.app.vault.read(file)) === before ? 'unchanged' : 'updated';
+	}
+
+	private async setProperties(file: TFile, owned: Record<string, unknown>): Promise<void> {
+		await this.app.fileManager.processFrontMatter(file, (frontMatter: Record<string, unknown>) => {
+			for (const [name, value] of Object.entries(owned)) {
+				// `status` is a name people use themselves, so theirs is left as it is.
+				if (name === 'status' && !ownStatus(frontMatter.status)) continue;
+				if (value === undefined) delete frontMatter[name];
+				else frontMatter[name] = value;
+			}
 		});
+	}
+
+	private linkTo(target: TFile, from: TFile): string {
+		return `[[${this.app.metadataCache.fileToLinktext(target, from.path)}]]`;
+	}
+
+	/** Links an article's Highlight Note and Library Note to each other, once it has both. */
+	private async link(key: string): Promise<void> {
+		const note = this.current(this.notesByKey, key);
+		const library = this.current(this.textsByKey, key);
+		if (!note || !library) return;
+		const set = async (file: TFile, name: string, value: string) =>
+			this.app.fileManager.processFrontMatter(file, (frontMatter: Record<string, unknown>) => {
+				const current: unknown = frontMatter[name];
+				// Anything but a link is the user's.
+				if (current === undefined || current === null || current === '' || String(current).startsWith('[[')) {
+					frontMatter[name] = value;
+				}
+			});
+		await set(note, FULL_TEXT_LINK, this.linkTo(library, note));
+		await set(library, HIGHLIGHTS_LINK, this.linkTo(note, library));
+	}
+
+	private folderEntry(folder: TFolder): Folder {
+		const at = folder.path.toLowerCase();
+		let entry = this.folders.get(at);
+		if (!entry) {
+			entry = { folder, children: new Map(folder.children.map((child) => [child.name.toLowerCase(), child])) };
+			this.folders.set(at, entry);
+		}
+		return entry;
 	}
 
 	/** The folder, made if needed, using one that differs only in case. */
-	private async ensureFolder(path: string): Promise<TFolder> {
-		let folder = this.app.vault.getRoot();
+	private async ensureFolder(path: string): Promise<Folder> {
+		const known = this.folders.get(path.toLowerCase());
+		if (known && this.app.vault.getAbstractFileByPath(known.folder.path) === known.folder) return known;
+		let entry = this.folderEntry(this.app.vault.getRoot());
 		for (const part of path.split('/')) {
-			let child = findIgnoringCase(folder.children, part);
-			if (!child) child = await this.app.vault.createFolder(folder.isRoot() ? part : `${folder.path}/${part}`);
+			let child = entry.children.get(part.toLowerCase());
+			if (!child) {
+				child = await this.app.vault.createFolder(entry.folder.isRoot() ? part : `${entry.folder.path}/${part}`);
+				entry.children.set(part.toLowerCase(), child);
+			}
 			if (!(child instanceof TFolder)) throw new Error(`"${child.path}" is a file, so the folder could not be made.`);
-			folder = child;
+			entry = this.folderEntry(child);
 		}
-		return folder;
+		return entry;
+	}
+
+	private async create(path: string, content: string): Promise<TFile> {
+		const file = await this.app.vault.create(path, content);
+		this.folders.get((file.parent?.path ?? '').toLowerCase())?.children.set(file.name.toLowerCase(), file);
+		return file;
 	}
 
 	/** The id in a file's front matter, read from the file: the metadata cache may not have it yet. */
@@ -185,12 +316,14 @@ export class VaultWriter implements NoteWriter {
 		property: string,
 		key: string
 	): Promise<{ path: string; file: TFile | null }> {
-		const folder = await this.ensureFolder(normalizePath(folderPath));
+		const { folder, children } = await this.ensureFolder(normalizePath(folderPath));
 		let found: TFile | null = null;
 		const placed = await placeName(name, async (candidate) => {
-			const entry = findIgnoringCase(folder.children, `${candidate}.md`);
+			const entry = children.get(`${candidate}.md`.toLowerCase());
 			if (!entry) return 'free';
-			if (!(entry instanceof TFile) || (await this.idIn(entry, property)) !== key) return 'taken';
+			if (!(entry instanceof TFile)) return 'taken';
+			const id = this.ids.get(entry);
+			if (id !== undefined ? id !== `${property} ${key}` : (await this.idIn(entry, property)) !== key) return 'taken';
 			found = entry;
 			return 'same';
 		});
