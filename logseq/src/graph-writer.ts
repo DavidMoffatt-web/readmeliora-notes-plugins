@@ -32,9 +32,10 @@ import {
 	type PageEditor,
 	type PageRef
 } from '../../core/logseq.ts';
-import { FULL_TEXT_LINK, HIGHLIGHTS_LINK, placeholder, textOrLink } from '../../core/library.ts';
+import { placeholder, textOrLink } from '../../core/library.ts';
 import { DELETED_NOTICE, DELETED_STATUS, ID_PROPERTY, TEXT_ID_PROPERTY, ownStatus } from '../../core/markdown.ts';
 import { HIGHLIGHTS_FOLDER, LIBRARY_FOLDER, placeName } from '../../core/naming.ts';
+import { FULL_TEXT_LINK, HIGHLIGHTS_LINK } from '../../core/properties.ts';
 import { StopSync, type NoteWriter, type WriteOutcome } from '../../core/sync.ts';
 import { LOGSEQ_HIGHLIGHT_TEMPLATE, Renderer } from '../../core/templates.ts';
 import type { ItemText, SyncedNote } from '../../core/types.ts';

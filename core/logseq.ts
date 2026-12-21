@@ -1,8 +1,8 @@
 // How a Highlight Page reads and changes in a Logseq file graph. Pure: the plugin carries out the
 // operations. Property lines are `key:: value`, as Logseq stores them.
-import { HIGHLIGHTS_LINK } from './library.ts';
-import { EMPTY_NOTICE, ID_PROPERTY, REMOVED_NOTICE, TEXT_ID_PROPERTY, noteStatus, ownStatus } from './markdown.ts';
+import { EMPTY_NOTICE, REMOVED_NOTICE, TEXT_ID_PROPERTY, ownStatus } from './markdown.ts';
 import { record } from './parse.ts';
+import { propertiesOf, type NoteKind } from './properties.ts';
 import { highlightColor, type Renderer } from './templates.ts';
 import type { DeletedHighlights, SyncedNote } from './types.ts';
 
@@ -95,51 +95,41 @@ export function keysForId(id: string): string[] {
 	return key === id ? [id] : [key, id];
 }
 
-export const PAGE_PROPERTIES = [
-	ID_PROPERTY,
-	// Not `title::`: in a file graph that renames the page.
-	'full-title',
-	'source',
-	'site',
-	'type',
-	'labels',
-	'saved',
-	'cover',
-	'word-count',
-	'readmeliora',
-	'readmeliora-removed'
-];
+/** The properties a page's own block is kept to. Links are set apart, and `status` may be the user's. */
+const managedProperties = (kind: NoteKind) =>
+	propertiesOf('logseq', kind)
+		.filter((property) => property.value && property.logseq[0] !== 'status')
+		.map((property) => property.logseq[0]);
 
-export function pageProperties(note: SyncedNote, server: string): Map<string, string> {
+export const PAGE_PROPERTIES = managedProperties('highlight');
+export const LIBRARY_PROPERTIES = managedProperties('library');
+
+/** Every property a Library Page can have from the plugin, or Logseq itself on its properties block. */
+const OWN_LIBRARY_PROPERTIES = new Set([...propertiesOf('logseq', 'library').map((property) => property.logseq[0]), 'collapsed']);
+
+const CLEARED_WHEN_DELETED = new Set(
+	propertiesOf('logseq', 'highlight')
+		.filter((property) => property.whenDeleted === 'clear')
+		.map((property) => property.logseq[0])
+);
+
+function logseqProperties(note: SyncedNote, server: string, kind: NoteKind): Map<string, string> {
 	const properties = new Map<string, string>();
-	const set = (name: string, value: string | null | undefined) => {
-		if (value) properties.set(name, oneLine(value));
-	};
-	properties.set(ID_PROPERTY, idValue(note.key));
-	// The feed knows a deleted Item's title only from its Highlights.
-	if (!note.removed || note.highlights.length) set('full-title', note.title);
-	set('source', note.url);
-	set('site', note.site);
-	set('type', note.type);
-	set('labels', note.labels.join(', '));
-	set('saved', note.savedAt?.slice(0, 10));
-	set('cover', note.picture);
-	set('word-count', note.wordCount === null ? null : String(note.wordCount));
-	set('readmeliora', note.path ? server + note.path : null);
-	set('readmeliora-removed', note.removed ? 'true' : null);
-	set('status', noteStatus(note));
+	for (const { logseq, value, isKey } of propertiesOf('logseq', kind)) {
+		const found = value?.(note, server);
+		if (found === undefined) continue;
+		const text = Array.isArray(found) ? found.join(', ') : String(found);
+		if (isKey) properties.set(logseq[0], idValue(text));
+		else if (text) properties.set(logseq[0], oneLine(text));
+	}
 	return properties;
 }
 
-/** A Library Page's properties: a Highlight Page's, with its own id. */
-export function libraryProperties(note: SyncedNote, server: string): Map<string, string> {
-	const properties = pageProperties(note, server);
-	properties.delete(ID_PROPERTY);
-	properties.delete('readmeliora-removed');
-	return new Map([[TEXT_ID_PROPERTY, idValue(note.key)], ...properties]);
-}
+/** A Highlight Page's properties. */
+export const pageProperties = (note: SyncedNote, server: string): Map<string, string> => logseqProperties(note, server, 'highlight');
 
-export const LIBRARY_PROPERTIES = [TEXT_ID_PROPERTY, ...PAGE_PROPERTIES.filter((name) => name !== ID_PROPERTY && name !== 'readmeliora-removed')];
+/** A Library Page's, with its own id. */
+export const libraryProperties = (note: SyncedNote, server: string): Map<string, string> => logseqProperties(note, server, 'library');
 
 export interface DesiredBlock {
 	id: string;
@@ -319,7 +309,7 @@ export function updatedProperties(existing: string, properties: Map<string, stri
 	const wanted = new Map(properties);
 	// The feed knows little of a deleted Item, so what the page already says about it stays.
 	const removed = wanted.has('readmeliora-removed');
-	let owned = removed ? managed.filter((name) => wanted.has(name) || name === 'readmeliora') : managed;
+	let owned = removed ? managed.filter((name) => wanted.has(name) || CLEARED_WHEN_DELETED.has(name)) : managed;
 	// `status` is a name people use themselves, so theirs is left as it is. As with Obsidian, one already
 	// there only goes when the Item was deleted.
 	if (!ownStatus(splitBlock(existing).properties.get('status'))) wanted.delete('status');
@@ -565,9 +555,8 @@ export function pageIsUntouched(blocks: Block[]): boolean {
 	const [first, ...rest] = blocks;
 	if (!first || first.children.length) return false;
 	const { body, properties } = splitBlock(first.content);
-	const owned = new Set([...LIBRARY_PROPERTIES, 'status', HIGHLIGHTS_LINK, 'collapsed']);
 	if (body || !properties.has(TEXT_ID_PROPERTY) || !ownStatus(properties.get('status'))) return false;
-	if ([...properties.keys()].some((name) => !owned.has(name))) return false;
+	if ([...properties.keys()].some((name) => !OWN_LIBRARY_PROPERTIES.has(name))) return false;
 	return rest.every((block) => isBlankPage([block]) || untouchedText(block) || untouchedPlaceholder(block));
 }
 

@@ -3,21 +3,16 @@ import {
 	DELETED_NOTICE,
 	END,
 	START,
-	TEXT_ID_PROPERTY,
 	escapeMarkers,
 	findSection,
-	frontMatterFor,
 	fullText,
 	ownStatus,
 	replaceSection
 } from './markdown.ts';
+import { propertiesOf } from './properties.ts';
 import type { ItemText, SyncedNote } from './types.ts';
 
 export const TEXT_WAITING = 'The text has not been fetched yet.';
-
-/** The properties on a Highlight Note and a Library Note that link each to the other. */
-export const FULL_TEXT_LINK = 'full-text';
-export const HIGHLIGHTS_LINK = 'highlights';
 
 /** Where an Item's text is; the server's own `textPath` is not stored, as it follows from the key. */
 export const textPathFor = (key: string): string => `/api/sync/items/${encodeURIComponent(key.slice(key.indexOf(':') + 1))}/text`;
@@ -40,31 +35,6 @@ export function placeholder(note: SyncedNote, server: string): { state: 'waiting
 		? { state: 'waiting', body: TEXT_WAITING }
 		: { state: 'none', body: openLink(note, server) };
 }
-
-/** A Library Note's properties: a Highlight Note's, with its own id. */
-export function libraryFrontMatter(note: SyncedNote, server: string): Record<string, unknown> {
-	const owned = frontMatterFor(note, server);
-	delete owned['readmeliora-id'];
-	delete owned['readmeliora-removed'];
-	owned[TEXT_ID_PROPERTY] = note.key;
-	return owned;
-}
-
-/** Every property a Library Note can have from the plugin. */
-const LIBRARY_PROPERTIES = new Set([
-	'title',
-	'source',
-	'site',
-	'saved',
-	'labels',
-	'readmeliora',
-	'type',
-	'cover',
-	'word-count',
-	'status',
-	TEXT_ID_PROPERTY,
-	HIGHLIGHTS_LINK
-]);
 
 export type SectionState = 'text' | 'waiting' | 'none' | 'deleted';
 
@@ -123,6 +93,9 @@ export function withDeletedNotice(content: string): string {
 	if (!old || old.state === 'text' || old.state === 'deleted') return content;
 	return replaceTextSection(content, textSection(DELETED_NOTICE, 'deleted'));
 }
+
+/** Every property a Library Note can have from the plugin. */
+const LIBRARY_PROPERTIES = new Set(propertiesOf('obsidian', 'library').map((property) => property.obsidian[0]));
 
 /**
  * Whether a Library Note holds nothing of the user's: no property of theirs, nothing outside the section,

@@ -1,9 +1,6 @@
 import { TFile, TFolder, getFrontMatterInfo, normalizePath, parseYaml, type App, type TAbstractFile } from 'obsidian';
 import type { Client } from '../core/client.ts';
 import {
-	FULL_TEXT_LINK,
-	HIGHLIGHTS_LINK,
-	libraryFrontMatter,
 	nothingOfTheirs,
 	readTextSection,
 	replaceTextSection,
@@ -17,7 +14,6 @@ import {
 	ID_PROPERTY,
 	TEXT_ID_PROPERTY,
 	changedHighlights,
-	frontMatterFor,
 	managedSection,
 	ownStatus,
 	sectionBroken,
@@ -25,6 +21,7 @@ import {
 } from '../core/markdown.ts';
 import { HIGHLIGHTS_FOLDER, LIBRARY_FOLDER, cleanFolder, placeName } from '../core/naming.ts';
 import { record } from '../core/parse.ts';
+import { FULL_TEXT_LINK, HIGHLIGHTS_LINK, frontMatterFor, libraryFrontMatter } from '../core/properties.ts';
 import { StopSync, type NoteWriter, type WriteOutcome } from '../core/sync.ts';
 import { OBSIDIAN_HIGHLIGHT_TEMPLATE, Renderer } from '../core/templates.ts';
 import type { ItemText, SyncedNote } from '../core/types.ts';

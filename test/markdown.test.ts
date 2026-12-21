@@ -5,7 +5,6 @@ import {
 	START,
 	changedHighlights,
 	findSection,
-	frontMatterFor,
 	fullText,
 	highlightBlocks,
 	managedSection,
@@ -15,6 +14,7 @@ import {
 } from '../core/markdown.ts';
 import { textSection } from '../core/library.ts';
 import { OBSIDIAN_HIGHLIGHT_TEMPLATE, Renderer } from '../core/templates.ts';
+import { frontMatterFor } from '../core/properties.ts';
 import type { SyncedHighlight, SyncedNote } from '../core/types.ts';
 import { SERVER, highlight, note } from './fixtures.ts';
 

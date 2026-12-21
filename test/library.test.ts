@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
 	TEXT_WAITING,
-	libraryFrontMatter,
 	nothingOfTheirs,
 	readTextSection,
 	replaceTextSection,
@@ -11,6 +10,8 @@ import {
 	withPlaceholder
 } from '../core/library.ts';
 import {
+	LIBRARY_PROPERTIES,
+	PAGE_PROPERTIES,
 	joinBlock,
 	libraryProperties,
 	pageIsUntouched,
@@ -21,7 +22,8 @@ import {
 	updatedProperties,
 	type Block
 } from '../core/logseq.ts';
-import { frontMatterFor, noteStatus } from '../core/markdown.ts';
+import { noteStatus } from '../core/markdown.ts';
+import { frontMatterFor, libraryFrontMatter } from '../core/properties.ts';
 import { SERVER, highlight, note } from './fixtures.ts';
 
 test('status is where the Item is, as ReadMeliora lists it', () => {
@@ -96,6 +98,28 @@ test('nothing of the user’s means only the plugin’s properties and section, 
 	assert.ok(!nothingOfTheirs(body, { ...own, status: 'done' }));
 	assert.ok(!nothingOfTheirs('mine', own));
 	assert.ok(!nothingOfTheirs('%% readmeliora:start %%\n\nold\n\n%% readmeliora:end %%', own));
+});
+
+const ownershipNotes = [
+	note({ type: 'pdf', picture: 'https://x/y.jpg', wordCount: 0, read: true }),
+	note({ url: null, site: null, savedAt: null, status: null, read: null, labels: [], path: null }),
+	note({ status: 'archive' }),
+	note({ removed: true, type: 'book', picture: 'https://x/y.jpg', wordCount: 3 }),
+	note({ removed: true, highlights: [] })
+];
+
+test('every property a Library builder writes counts as the plugin’s', () => {
+	for (const item of ownershipNotes) {
+		// The link to the Highlight Note is the writer's to add.
+		const front = { ...libraryFrontMatter(item, SERVER), highlights: '[[x]]' };
+		const set = Object.fromEntries(Object.entries(front).filter(([, value]) => value !== undefined));
+		assert.ok(nothingOfTheirs('', set), Object.keys(set).join());
+		const page = libraryProperties(item, SERVER).set('highlights', '[[x]]');
+		assert.ok(pageIsUntouched([{ uuid: 'p', content: joinBlock('', page), children: [] }]), [...page.keys()].join());
+		// What a Highlight Page's block is kept to; `status` is handled apart, as it may be the user's.
+		for (const name of pageProperties(item, SERVER).keys()) assert.ok(name === 'status' || PAGE_PROPERTIES.includes(name), name);
+		for (const name of libraryProperties(item, SERVER).keys()) assert.ok(name === 'status' || LIBRARY_PROPERTIES.includes(name), name);
+	}
 });
 
 const block = (content: string, children: Block[] = []): Block => ({ uuid: content, content, children });
