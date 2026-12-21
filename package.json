@@ -1,20 +1,33 @@
 {
-	"name": "readmeliora-obsidian-plugin",
-	"version": "0.2.0",
-	"description": "Sync your ReadMeliora highlights into an Obsidian vault.",
+	"name": "readmeliora-notes-plugins",
+	"version": "0.3.0",
+	"description": "Sync your ReadMeliora highlights into Obsidian and Logseq.",
 	"private": true,
 	"type": "module",
-	"main": "main.js",
 	"scripts": {
 		"dev": "node esbuild.config.mjs",
-		"build": "tsc --noEmit && node esbuild.config.mjs production",
-		"version": "node version-bump.mjs && git add manifest.json versions.json"
+		"typecheck": "tsc --noEmit",
+		"test": "node --test \"test/*.test.ts\"",
+		"build": "npm run typecheck && node esbuild.config.mjs production",
+		"package": "npm run build && node scripts/package-logseq.mjs",
+		"version": "node version-bump.mjs && git add manifest.json versions.json logseq/package.json"
 	},
 	"author": "David Moffatt",
 	"devDependencies": {
 		"@types/node": "^22.20.5",
 		"esbuild": "^0.28.2",
 		"obsidian": "^1.14.4",
-		"typescript": "^5.9.3"
+		"typescript": "^5.9.3",
+		"@types/nunjucks": "^3.2.6"
+	},
+	"license": "MIT",
+	"workspaces": [
+		"logseq"
+	],
+	"engines": {
+		"node": ">=22.18"
+	},
+	"dependencies": {
+		"nunjucks": "^3.2.4"
 	}
 }

@@ -1,8 +1,21 @@
-import { Notice, Plugin } from 'obsidian';
-import { ApiError, pair, unpair } from './api';
-import { DEFAULT_SETTINGS, type ReadMelioraSettings } from './settings';
-import { ReadMelioraSettingTab } from './settings-tab';
-import { VaultSync } from './sync';
+import { Notice, Plugin, type TFile } from 'obsidian';
+import { ApiError, createClient } from '../core/client.ts';
+import { ID_PROPERTY, TEXT_ID_PROPERTY } from '../core/markdown.ts';
+import { dailyLine, summary } from '../core/summary.ts';
+import { runSync } from '../core/sync.ts';
+import { appendToDailyNote } from './daily-note.ts';
+import { obsidianHttp } from './http.ts';
+import { DEFAULT_SETTINGS, type ReadMelioraSettings } from './settings.ts';
+import { ReadMelioraSettingTab } from './settings-tab.ts';
+import { VaultWriter } from './vault-sync.ts';
+
+interface SyncRequest {
+	quiet: boolean;
+	/** Fetch everything again and rewrite it. */
+	resync?: boolean;
+	/** Rewrite only this note. */
+	only?: string;
+}
 
 export default class ReadMelioraPlugin extends Plugin {
 	settings: ReadMelioraSettings = { ...DEFAULT_SETTINGS };
@@ -21,6 +34,22 @@ export default class ReadMelioraPlugin extends Plugin {
 			name: 'Sync now',
 			callback: () => this.sync({ quiet: false })
 		});
+		this.addCommand({
+			id: 'resync-note',
+			name: 'Resync this note',
+			checkCallback: (checking) => {
+				const file = this.app.workspace.getActiveFile();
+				const key = file ? this.noteKey(file) : null;
+				if (!key) return false;
+				if (!checking) void this.sync({ quiet: false, resync: true, only: key });
+				return true;
+			}
+		});
+		this.addCommand({
+			id: 'resync-all',
+			name: 'Resync all',
+			callback: () => this.sync({ quiet: false, resync: true })
+		});
 		this.app.workspace.onLayoutReady(() => {
 			void this.sync({ quiet: true });
 			this.scheduleSync();
@@ -31,8 +60,15 @@ export default class ReadMelioraPlugin extends Plugin {
 		this.clearSyncTimer();
 	}
 
+	/** The ReadMeliora note a file belongs to: a Highlight Note or its full text. */
+	private noteKey(file: TFile): string | null {
+		const frontMatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
+		const key: unknown = frontMatter?.[ID_PROPERTY] ?? frontMatter?.[TEXT_ID_PROPERTY];
+		return typeof key === 'string' ? key : null;
+	}
+
 	async loadSettings(): Promise<void> {
-		this.settings = { ...DEFAULT_SETTINGS, ...(await this.loadData()) };
+		this.settings = { ...DEFAULT_SETTINGS, ...((await this.loadData()) as Partial<ReadMelioraSettings> | null) };
 	}
 
 	async saveSettings(): Promise<void> {
@@ -52,10 +88,14 @@ export default class ReadMelioraPlugin extends Plugin {
 		this.syncTimer = null;
 	}
 
+	client() {
+		return createClient(obsidianHttp, this.settings.server, this.settings.deviceKey);
+	}
+
 	/** Pairs this vault with a Pairing Code from Settings › Devices, then runs a first sync. */
 	async pair(code: string): Promise<void> {
 		const name = `Obsidian: ${this.app.vault.getName()}`.slice(0, 60);
-		const { deviceKey, device } = await pair(this.settings.server, code, name);
+		const { deviceKey, device } = await createClient(obsidianHttp, this.settings.server).pair(code, name, 'obsidian');
 		this.settings.deviceKey = deviceKey;
 		this.settings.deviceName = device.name;
 		// A fresh cursor: the first sync sends every note, and adopts the ones already in the vault by id.
@@ -69,7 +109,7 @@ export default class ReadMelioraPlugin extends Plugin {
 	/** Unpairs from the vault's side. Notes stay; syncing stops. */
 	async unpair(): Promise<void> {
 		try {
-			await unpair(this.settings.server, this.settings.deviceKey);
+			await this.client().unpair();
 		} catch (cause) {
 			// Already revoked in ReadMeliora: forget the key anyway.
 			if (!(cause instanceof ApiError && cause.status === 401)) throw cause;
@@ -81,10 +121,11 @@ export default class ReadMelioraPlugin extends Plugin {
 		this.settings.deviceKey = '';
 		this.settings.deviceName = '';
 		this.settings.cursor = '';
+		this.settings.pendingText = [];
 		await this.saveSettings();
 	}
 
-	async sync({ quiet }: { quiet: boolean }): Promise<void> {
+	async sync({ quiet, resync = false, only }: SyncRequest): Promise<void> {
 		if (!this.settings.deviceKey) {
 			if (!quiet) new Notice('ReadMeliora: connect this vault in the plugin settings first.');
 			return;
@@ -96,14 +137,37 @@ export default class ReadMelioraPlugin extends Plugin {
 		this.syncing = true;
 		const progress = quiet ? null : new Notice('ReadMeliora: syncing…', 0);
 		try {
-			const run = new VaultSync(this.app, this.settings, async (cursor) => {
-				this.settings.cursor = cursor;
+			// "Resync all" starts over, and stays started over if it is interrupted.
+			if (resync && !only) {
+				this.settings.cursor = '';
 				await this.saveSettings();
+			}
+			const client = this.client();
+			const writer = new VaultWriter(this.app, client, this.settings);
+			const result = await runSync({
+				client,
+				writer,
+				filter: { labels: this.settings.labelFilter, onlyWithNotes: this.settings.onlyWithNotes },
+				cursor: this.settings.cursor,
+				pendingText: this.settings.pendingText,
+				fullText: this.settings.fullText,
+				refetchText: resync,
+				only,
+				save: async ({ cursor, pendingText }) => {
+					this.settings.cursor = cursor;
+					this.settings.pendingText = pendingText;
+					await this.saveSettings();
+				}
 			});
-			const { created, updated } = await run.run();
+			if (writer.renderer.error) new Notice(`ReadMeliora: ${writer.renderer.error}`, 10_000);
+			if (only) {
+				new Notice(result.found ? 'ReadMeliora: note resynced.' : 'ReadMeliora: this note has no highlights in ReadMeliora now.');
+				return;
+			}
 			this.settings.lastSyncAt = new Date().toISOString();
 			await this.saveSettings();
-			if (!quiet || created) new Notice(`ReadMeliora: ${summary(created, updated)}`);
+			await this.noteInDaily(dailyLine(result));
+			if (!quiet || result.created) new Notice(`ReadMeliora: ${summary(result)}`);
 		} catch (cause) {
 			if (cause instanceof ApiError && cause.status === 401) {
 				// Revoked under Settings › Devices. The notes stay; pairing again picks them back up.
@@ -120,12 +184,16 @@ export default class ReadMelioraPlugin extends Plugin {
 			this.settingTab?.refresh();
 		}
 	}
-}
 
-function summary(created: number, updated: number): string {
-	if (!created && !updated) return 'up to date.';
-	const parts = [];
-	if (created) parts.push(`${created} new ${created === 1 ? 'note' : 'notes'}`);
-	if (updated) parts.push(`${updated} updated`);
-	return `${parts.join(', ')}.`;
+	private async noteInDaily(line: string | null): Promise<void> {
+		if (!this.settings.dailyNote || !line) return;
+		try {
+			if (!(await appendToDailyNote(this.app, line))) {
+				new Notice("ReadMeliora: turn on the Daily notes core plugin to add syncs to today's note.");
+			}
+		} catch (cause) {
+			// The notes themselves synced.
+			console.error('ReadMeliora: could not write the daily note', cause);
+		}
+	}
 }

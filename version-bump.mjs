@@ -1,12 +1,17 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const targetVersion = process.env.npm_package_version;
+const read = (path) => JSON.parse(readFileSync(path, 'utf8'));
+const write = (path, value) => writeFileSync(path, JSON.stringify(value, null, '\t') + '\n');
 
-const manifest = JSON.parse(readFileSync('manifest.json', 'utf8'));
-const { minAppVersion } = manifest;
+const manifest = read('manifest.json');
 manifest.version = targetVersion;
-writeFileSync('manifest.json', JSON.stringify(manifest, null, '\t') + '\n');
+write('manifest.json', manifest);
 
-const versions = JSON.parse(readFileSync('versions.json', 'utf8'));
-versions[targetVersion] = minAppVersion;
-writeFileSync('versions.json', JSON.stringify(versions, null, '\t') + '\n');
+const versions = read('versions.json');
+versions[targetVersion] = manifest.minAppVersion;
+write('versions.json', versions);
+
+const logseq = read('logseq/package.json');
+logseq.version = targetVersion;
+write('logseq/package.json', logseq);
