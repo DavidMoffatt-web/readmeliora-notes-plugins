@@ -1,6 +1,6 @@
 # Plan: Obsidian and Logseq plugins (Highlights into notes)
 
-Terms follow `CONTEXT.md`. Server changes live in the ReadMeliora repo, whose `docs/adr/0001-obsidian-vaults-are-read-only-devices.md` records the pairing decision.
+Server changes live in the ReadMeliora repo, whose `docs/adr/0001-obsidian-vaults-are-read-only-devices.md` records the pairing decision.
 
 ## Where it lives
 
