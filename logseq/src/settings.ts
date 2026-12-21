@@ -10,15 +10,11 @@ import {
 	SYNC_INTERVALS,
 	cleanServer,
 	pairingPage,
-	readFailed,
-	readPendingText,
-	readTexts,
-	packPendingText,
-	packTexts,
 	templateSetting
 } from '../../core/settings.ts';
+import { forgottenPairing, packState, readState, type SyncState } from '../../core/state.ts';
 import { DEFAULT_HEADER_TEMPLATE, DEFAULT_NAME_TEMPLATE, LOGSEQ_HIGHLIGHT_TEMPLATE, type Templates } from '../../core/templates.ts';
-import type { DeletedHighlights, FailedNote, PendingText, TextState } from '../../core/types.ts';
+import type { DeletedHighlights } from '../../core/types.ts';
 
 export interface Settings {
 	server: string;
@@ -33,19 +29,13 @@ export interface Settings {
 	templates: Templates;
 }
 
-export interface GraphState {
-	/** Empty when the graph is not paired. */
-	deviceKey: string;
-	deviceName: string;
+export interface GraphState extends SyncState {
 	/** The server it paired with, which its Device Key is only ever sent to. */
 	server: string;
-	cursor: string;
-	lastSyncAt: string;
-	pendingText: PendingText[];
-	texts: TextState[];
-	scope: string;
-	failed: FailedNote[];
 }
+
+/** What unpairing leaves of a graph's state. */
+export const forgottenGraph = (): Partial<GraphState> => ({ ...forgottenPairing(), server: '' });
 
 const INTERVAL_LABELS = SYNC_INTERVALS.map(([, label]) => label);
 
@@ -116,17 +106,7 @@ export function graphState(graph: string): GraphState {
 	let state = graphs.get(graph);
 	if (!state) {
 		const stored = record(record(record(logseq.settings).graphs)[graph]);
-		state = {
-			deviceKey: text(stored.deviceKey),
-			deviceName: text(stored.deviceName),
-			server: text(stored.server),
-			cursor: text(stored.cursor),
-			lastSyncAt: text(stored.lastSyncAt),
-			pendingText: readPendingText(stored.pendingText),
-			texts: readTexts(stored.texts),
-			scope: text(stored.scope),
-			failed: readFailed(stored.failed)
-		};
+		state = { ...readState(stored), server: text(stored.server) };
 		graphs.set(graph, state);
 	}
 	return state;
@@ -134,9 +114,7 @@ export function graphState(graph: string): GraphState {
 
 export function saveGraphState(graph: string, changes: Partial<GraphState>): void {
 	const state = Object.assign(graphState(graph), changes);
-	// The per-Item lists are made small: a library has thousands, and this is saved often.
-	const stored = { ...state, pendingText: packPendingText(state.pendingText), texts: packTexts(state.texts) };
-	logseq.updateSettings({ graphs: { [graph]: stored } });
+	logseq.updateSettings({ graphs: { [graph]: packState(state) } });
 }
 
 /** The settings with the server the graph paired with, which editing the address does not change. */
