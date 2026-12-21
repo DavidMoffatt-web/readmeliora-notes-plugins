@@ -7,6 +7,7 @@ import {
 	nothingOfTheirs,
 	readTextSection,
 	replaceTextSection,
+	textOrLink,
 	textSection,
 	withDeletedNotice,
 	withPlaceholder
@@ -17,7 +18,6 @@ import {
 	TEXT_ID_PROPERTY,
 	changedHighlights,
 	frontMatterFor,
-	fullText,
 	managedSection,
 	ownStatus,
 	sectionBroken,
@@ -111,38 +111,34 @@ export class VaultWriter implements NoteWriter {
 	async write(note: SyncedNote): Promise<WriteOutcome> {
 		this.check();
 		const { server } = this.settings;
-		let file = this.current(this.notesByKey, note.key);
-		let path = file?.path;
-		if (!path) {
-			const folder = `${cleanFolder(this.settings.folder)}/${HIGHLIGHTS_FOLDER}`;
-			const placed = await this.place(folder, this.renderer.name(note, server), ID_PROPERTY, note.key);
-			path = placed.path;
-			file = placed.file;
-			if (file) this.notesByKey.set(note.key, file);
-		}
-		if (file && sectionBroken(await this.app.vault.read(file))) throw new Error(brokenMessage(file));
-		const images = await this.images(note, path);
-		this.check();
-		const section = managedSection(note, server, images, this.renderer);
+		/** The Managed Section, its screenshots saved for a note at `path`. */
+		const sectionAt = async (path: string) => {
+			const images = await this.images(note, path);
+			this.check();
+			return managedSection(note, server, images, this.renderer);
+		};
+		const { file, created } = await this.noteFor(
+			this.notesByKey,
+			ID_PROPERTY,
+			HIGHLIGHTS_FOLDER,
+			note,
+			async (path) => `${await sectionAt(path)}\n`
+		);
 
-		let target: TFile;
 		let before = '';
-		if (file) {
+		if (!created) {
+			if (sectionBroken(await this.app.vault.read(file))) throw new Error(brokenMessage(file));
+			const section = await sectionAt(file.path);
 			const keep = this.settings.deletedHighlights === 'keep';
 			before = await this.app.vault.read(file);
 			await this.app.vault.process(file, (content) => updateNote(content, note, section, keep));
-			target = file;
-		} else {
-			target = await this.create(path, `${section}\n`);
-			this.ids.set(target, `${ID_PROPERTY} ${note.key}`);
-			this.notesByKey.set(note.key, target);
 		}
-		await this.setProperties(target, frontMatterFor(note, server));
+		await this.setProperties(file, frontMatterFor(note, server));
 		await this.link(note.key);
-		const after = await this.app.vault.read(target);
+		const after = await this.app.vault.read(file);
 		return {
-			status: !file ? 'created' : before === after ? 'unchanged' : 'updated',
-			link: this.app.metadataCache.fileToLinktext(target, ''),
+			status: created ? 'created' : before === after ? 'unchanged' : 'updated',
+			link: this.app.metadataCache.fileToLinktext(file, ''),
 			highlights: changedHighlights(before, after)
 		};
 	}
@@ -154,19 +150,9 @@ export class VaultWriter implements NoteWriter {
 	async writeLibrary(note: SyncedNote): Promise<WriteOutcome> {
 		this.check();
 		const { server } = this.settings;
-		let file = this.current(this.textsByKey, note.key);
-		let created = false;
-		if (!file) {
-			const folder = `${cleanFolder(this.settings.folder)}/${LIBRARY_FOLDER}`;
-			const placed = await this.place(folder, this.renderer.name(note, server), TEXT_ID_PROPERTY, note.key);
-			file = placed.file;
-			if (!file) {
-				file = await this.create(placed.path, `${withPlaceholder('', note, server)}`);
-				created = true;
-			}
-			this.ids.set(file, `${TEXT_ID_PROPERTY} ${note.key}`);
-			this.textsByKey.set(note.key, file);
-		}
+		const { file, created } = await this.noteFor(this.textsByKey, TEXT_ID_PROPERTY, LIBRARY_FOLDER, note, () =>
+			withPlaceholder('', note, server)
+		);
 		const before = await this.app.vault.read(file);
 		if (sectionBroken(before)) throw new Error(brokenMessage(file));
 		this.check();
@@ -191,7 +177,7 @@ export class VaultWriter implements NoteWriter {
 		const file = this.current(this.textsByKey, key);
 		if (!file) return;
 		if (sectionBroken(await this.app.vault.read(file))) throw new Error(brokenMessage(file));
-		const section = textSection(fullText(text, this.settings.server));
+		const section = textSection(textOrLink(text, key, this.settings.server));
 		await this.app.vault.process(file, (content) => replaceTextSection(content, section));
 	}
 
@@ -232,6 +218,33 @@ export class VaultWriter implements NoteWriter {
 		});
 		if (remove) this.textsByKey.delete(key);
 		return (await this.app.vault.read(file)) === before ? 'unchanged' : 'updated';
+	}
+
+	/**
+	 * The note with this id, else the one placed for it: adopted, or made with the id already in it, so a
+	 * later step that fails never leaves a note the next sync cannot find.
+	 */
+	private async noteFor(
+		known: Map<string, TFile>,
+		property: string,
+		folder: string,
+		note: SyncedNote,
+		body: (path: string) => string | Promise<string>
+	): Promise<{ file: TFile; created: boolean }> {
+		const found = this.current(known, note.key);
+		if (found) return { file: found, created: false };
+		const placed = await this.place(
+			`${cleanFolder(this.settings.folder)}/${folder}`,
+			this.renderer.name(note, this.settings.server),
+			property,
+			note.key
+		);
+		const file =
+			placed.file ??
+			(await this.create(placed.path, `---\n${property}: ${JSON.stringify(note.key)}\n---\n${await body(placed.path)}`));
+		this.ids.set(file, `${property} ${note.key}`);
+		known.set(note.key, file);
+		return { file, created: !placed.file };
 	}
 
 	private async setProperties(file: TFile, owned: Record<string, unknown>): Promise<void> {

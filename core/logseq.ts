@@ -480,16 +480,37 @@ export interface FullTextPlan {
 	add: string | null;
 }
 
-/** Whether a block is the parent of a full text, as it was written. */
-function untouchedText(block: Block): boolean {
+/** Whether a full text's parent and paragraphs have nothing added to them, whatever the paragraphs say. */
+function plainText(block: Block): boolean {
 	const { body, properties } = splitBlock(block.content);
 	return (
 		body === 'Full text' &&
 		[...properties.keys()].every((name) => name === FULL_TEXT_PROPERTY || name === 'collapsed') &&
 		block.children.every(
 			(c) => !c.children.length && [...splitBlock(c.content).properties.keys()].every((name) => name === 'collapsed')
-		) &&
-		textHash(block.children.map((c) => c.content)) === properties.get(FULL_TEXT_PROPERTY)
+		)
+	);
+}
+
+const recordedHash = (block: Block) => splitBlock(block.content).properties.get(FULL_TEXT_PROPERTY);
+const childHash = (block: Block) => textHash(block.children.map((c) => c.content));
+
+/** Whether a full text's parent holds nothing of the user's: it is as written, or was never filled. */
+function untouchedText(block: Block): boolean {
+	return plainText(block) && (!block.children.length || childHash(block) === recordedHash(block));
+}
+
+/**
+ * Whether a write of this text stopped partway: the parent records it, and only its first paragraphs, or
+ * none, are under it.
+ */
+function partText(block: Block, paragraphs: string[]): boolean {
+	const count = block.children.length;
+	return (
+		count < paragraphs.length &&
+		plainText(block) &&
+		recordedHash(block) === textHash(paragraphs) &&
+		childHash(block) === textHash(paragraphs.slice(0, count))
 	);
 }
 
@@ -525,8 +546,16 @@ export function planPlaceholder(blocks: Block[], body: string | null): FullTextP
 	return plan;
 }
 
+/** Whether a full text is on the page. A parent with nothing under it was never filled. */
 export const hasFullText = (blocks: Block[]): boolean =>
-	blocks.some((block) => splitBlock(block.content).properties.has(FULL_TEXT_PROPERTY));
+	blocks.some((block) => block.children.length > 0 && recordedHash(block) !== undefined);
+
+/**
+ * Whether a page holds nothing of the user's that would make it taken: no blocks, or only empty ones. A
+ * page made just before writing its properties failed is left like this.
+ */
+export const isBlankPage = (blocks: Block[]): boolean =>
+	blocks.every((block) => !block.content.trim() && !block.children.length);
 
 /**
  * Whether a Library Page holds nothing of the user's: its properties are the plugin's, and every other
@@ -539,20 +568,20 @@ export function pageIsUntouched(blocks: Block[]): boolean {
 	const owned = new Set([...LIBRARY_PROPERTIES, 'status', HIGHLIGHTS_LINK, 'collapsed']);
 	if (body || !properties.has(TEXT_ID_PROPERTY) || !ownStatus(properties.get('status'))) return false;
 	if ([...properties.keys()].some((name) => !owned.has(name))) return false;
-	return rest.every((block) => (!block.content.trim() && !block.children.length) || untouchedText(block) || untouchedPlaceholder(block));
+	return rest.every((block) => isBlankPage([block]) || untouchedText(block) || untouchedPlaceholder(block));
 }
 
 /** How a full text page's blocks change. The parent's property records what was written under it. */
 export function planFullText(blocks: Block[], paragraphs: string[]): FullTextPlan {
 	const plan: FullTextPlan = { remove: [], release: [], add: null };
 	const hash = textHash(paragraphs);
-	const old = blocks.filter((block) => splitBlock(block.content).properties.has(FULL_TEXT_PROPERTY));
-	if (paragraphs.length && old.some((block) => splitBlock(block.content).properties.get(FULL_TEXT_PROPERTY) === hash)) {
-		return plan;
-	}
+	const old = blocks.filter((block) => recordedHash(block) !== undefined);
+	// Changed or added to by the user, it still counts as this text.
+	const there = (block: Block) => block.children.length > 0 && recordedHash(block) === hash && !partText(block, paragraphs);
+	if (paragraphs.length && old.some(there)) return plan;
 	for (const block of old) {
 		const { body, properties } = splitBlock(block.content);
-		if (untouchedText(block)) plan.remove.push(block.uuid);
+		if (untouchedText(block) || partText(block, paragraphs)) plan.remove.push(block.uuid);
 		else {
 			properties.delete(FULL_TEXT_PROPERTY);
 			plan.release.push({ uuid: block.uuid, content: joinBlock(body, properties) });

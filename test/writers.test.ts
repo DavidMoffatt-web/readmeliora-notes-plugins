@@ -311,3 +311,164 @@ test('Logseq: the user’s own status property is left as it is', async () => {
 	assert.match(l.blocks()[0].content, /status:: to quote/);
 	assert.match(l.blocks(l.highlightPage)[0].content, /status:: library/);
 });
+
+/** Swaps a fake's method for one that fails, until the returned function puts it back. */
+function breaking<T extends object>(target: T, name: keyof T): () => void {
+	const real = target[name];
+	target[name] = (async () => {
+		throw new Error('boom');
+	}) as T[keyof T];
+	return () => void (target[name] = real);
+}
+
+test('Obsidian: a note whose properties could not be written is found by its id, not made twice', async () => {
+	const o = obsidian();
+	o.state.feed = [article()];
+	const mend = breaking(o.vault.app.fileManager, 'processFrontMatter');
+	assert.equal((await o.sync()).failed, 1);
+	assert.equal(o.vault.properties(o.library)['readmeliora-text-id'], 'item:a');
+	assert.equal(o.vault.properties(o.highlightNote)['readmeliora-id'], 'item:a');
+	mend();
+	assert.equal((await o.sync()).failed, 0);
+	assert.deepEqual(o.vault.files().map((file) => file.path).sort(), [o.highlightNote, o.library]);
+	assert.equal(o.vault.properties(o.library).status, 'inbox');
+	assert.equal(o.vault.properties(o.highlightNote).title, 'On slow mornings');
+});
+
+test('Logseq: a page left without its properties is taken over, and counts as made', async () => {
+	const l = logseqApp();
+	l.state.feed = [article()];
+	const mend = breaking(l.graph.Editor, 'appendBlockInPage');
+	assert.equal((await l.sync()).failed, 1);
+	mend();
+	const result = await l.sync();
+	assert.deepEqual([result.failed, result.created], [0, 2]);
+	assert.deepEqual([...l.graph.pages.values()].map((page) => page.name).sort(), [l.highlightPage, l.library]);
+	assert.match(l.blocks()[0].content, /readmeliora-text-id:: item:a/);
+});
+
+test('Logseq: a page with only empty blocks is taken over, one with anything on it is not', async () => {
+	const blank = logseqApp();
+	await blank.graph.Editor.createPage(blank.library);
+	await blank.graph.Editor.appendBlockInPage(blank.library, '');
+	blank.state.feed = [plain()];
+	await blank.sync();
+	assert.equal(blank.graph.pages.size, 1);
+	assert.match(blank.blocks()[0].content, /readmeliora-text-id:: item:a/);
+
+	for (const nested of [false, true]) {
+		const own = logseqApp();
+		await own.graph.Editor.createPage(own.library);
+		const block = await own.graph.Editor.appendBlockInPage(own.library, nested ? '' : 'mine');
+		if (nested) await own.graph.Editor.insertBlock(block.uuid, 'mine', { sibling: false, before: false });
+		own.state.feed = [plain()];
+		await own.sync();
+		assert.equal(own.blocks().length, 1);
+		assert.ok(own.graph.page(`${own.library} 2`));
+	}
+});
+
+test('Logseq: text that could not be added is written again, and the placeholder stays until then', async () => {
+	// Failing outright, and adding nothing without saying so.
+	for (const silent of [false, true]) {
+		const l = logseqApp();
+		l.state.feed = [article()];
+		const real = l.graph.Editor.insertBatchBlock;
+		l.graph.Editor.insertBatchBlock = async () => {
+			if (!silent) throw new Error('boom');
+		};
+		assert.equal((await l.sync()).waiting, 1);
+		assert.ok(l.all().includes(TEXT_WAITING));
+		l.graph.Editor.insertBatchBlock = real;
+		l.state.feed = [];
+		assert.equal((await l.sync()).waiting, 0);
+		assert.equal(l.blocks().length, 2);
+		assert.equal(l.blocks()[1].children[0].content, 'First text.');
+		assert.ok(!l.all().includes(TEXT_WAITING));
+	}
+});
+
+test('Logseq: text added only in part is written again whole', async () => {
+	const l = logseqApp();
+	l.state.text = 'One.\n\nTwo.\n\nThree.';
+	l.state.feed = [article()];
+	const real = l.graph.Editor.insertBatchBlock;
+	l.graph.Editor.insertBatchBlock = async (uuid, batch) => {
+		await real(uuid, batch.slice(0, 1));
+		throw new Error('boom');
+	};
+	assert.equal((await l.sync()).waiting, 1);
+	l.graph.Editor.insertBatchBlock = real;
+	await l.sync();
+	assert.equal(l.blocks().length, 2);
+	assert.deepEqual(l.blocks()[1].children.map((block) => block.content), ['One.', 'Two.', 'Three.']);
+	assert.ok(!l.all().includes(TEXT_WAITING));
+});
+
+test('Logseq: text the user changed is not fetched again, and is kept beside a newer one', async () => {
+	const l = logseqApp();
+	l.state.feed = [article()];
+	await l.sync();
+	await l.graph.Editor.updateBlock(l.blocks()[1].children[0].uuid, 'mine');
+	await l.sync();
+	assert.equal(l.state.fetched, 1);
+	l.state.text = 'Second text.';
+	l.state.feed = [article({ textVersion: 'v2' })];
+	await l.sync();
+	assert.deepEqual(l.blocks().slice(1).map((block) => block.children[0].content), ['mine', 'Second text.']);
+});
+
+test('An empty text becomes a link, and is fetched once', async () => {
+	const link = '[Open in ReadMeliora](https://readmeliora.com/app/library/a)';
+	const l = logseqApp();
+	const o = obsidian();
+	for (const app of [l, o]) {
+		app.state.text = '';
+		app.state.feed = [article()];
+		await app.sync();
+		await app.sync();
+		assert.equal(app.state.fetched, 1);
+	}
+	assert.equal(l.blocks()[1].children[0].content, link);
+	assert.ok(!l.all().includes(TEXT_WAITING));
+	assert.ok(o.content().includes(link));
+	l.state.text = 'Now there is text.';
+	l.state.feed = [article({ textVersion: 'v2' })];
+	await l.sync();
+	assert.equal(l.blocks().length, 2);
+	assert.equal(l.blocks()[1].children[0].content, 'Now there is text.');
+});
+
+test('Logseq: nothing is written once the graph is switched, even mid page', async () => {
+	const writes = ['createPage', 'deletePage', 'appendBlockInPage', 'insertBlock', 'insertBatchBlock', 'updateBlock', 'removeBlock'] as const;
+	// The graph changes after each write in turn, through making, updating and deleting pages.
+	const steps = [
+		[article({ highlights: ['h1', 'h2'].map((id) => highlight({ id })) })],
+		[article({ read: true, textVersion: 'v2', highlights: [highlight({ id: 'h2', note: 'n' })] })],
+		[gone(1)]
+	];
+	let switched = 0;
+	for (let limit = 1; limit === 1 || switched === limit - 1; limit += 1) {
+		const l = logseqApp();
+		let count = 0;
+		let late = 0;
+		l.graph.api.App.getCurrentGraph = async () => ({ url: count < limit ? 'g' : 'other' });
+		for (const name of writes) {
+			const real = l.graph.Editor[name] as (...args: unknown[]) => Promise<unknown>;
+			Object.assign(l.graph.Editor, {
+				[name]: async (...args: unknown[]) => {
+					if (count >= limit) late += 1;
+					count += 1;
+					return real(...args);
+				}
+			});
+		}
+		for (const [index, feed] of steps.entries()) {
+			l.state.feed = feed;
+			l.state.text = `Text ${index}.`;
+			await l.sync().catch((cause: Error) => assert.match(cause.message, /graph was changed/));
+		}
+		assert.equal(late, 0, `after write ${limit}`);
+		switched = Math.min(count, limit);
+	}
+});

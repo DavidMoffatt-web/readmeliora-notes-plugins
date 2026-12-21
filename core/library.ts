@@ -7,10 +7,11 @@ import {
 	escapeMarkers,
 	findSection,
 	frontMatterFor,
+	fullText,
 	ownStatus,
 	replaceSection
 } from './markdown.ts';
-import type { SyncedNote } from './types.ts';
+import type { ItemText, SyncedNote } from './types.ts';
 
 export const TEXT_WAITING = 'The text has not been fetched yet.';
 
@@ -21,14 +22,23 @@ export const HIGHLIGHTS_LINK = 'highlights';
 /** Where an Item's text is; the server's own `textPath` is not stored, as it follows from the key. */
 export const textPathFor = (key: string): string => `/api/sync/items/${encodeURIComponent(key.slice(key.indexOf(':') + 1))}/text`;
 
-export const itemLink = (note: SyncedNote, server: string): string =>
+export const itemLink = (note: Pick<SyncedNote, 'path' | 'itemId'>, server: string): string =>
 	server + (note.path ?? `/app/library/${encodeURIComponent(note.itemId ?? '')}`);
+
+const openLink = (note: Pick<SyncedNote, 'path' | 'itemId'>, server: string): string =>
+	`[Open in ReadMeliora](${itemLink(note, server)})`;
+
+/** The full text as written to a note, or a link to the Item when the text is empty. */
+export function textOrLink(text: ItemText, key: string, server: string): string {
+	const markdown = fullText(text, server);
+	return markdown.trim() ? markdown : openLink({ path: null, itemId: key.slice(key.indexOf(':') + 1) }, server);
+}
 
 /** What stands in for the text: it is on its way, or the Item has none. */
 export function placeholder(note: SyncedNote, server: string): { state: 'waiting' | 'none'; body: string } {
 	return note.textPath
 		? { state: 'waiting', body: TEXT_WAITING }
-		: { state: 'none', body: `[Open in ReadMeliora](${itemLink(note, server)})` };
+		: { state: 'none', body: openLink(note, server) };
 }
 
 /** A Library Note's properties: a Highlight Note's, with its own id. */
