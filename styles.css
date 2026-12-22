@@ -1,0 +1,27 @@
+/* Highlight callouts in Highlight Notes, one per ReadMeliora highlight colour. Obsidian once took
+   --callout-color as three numbers and now takes a colour, so what it would fill is set here for both. */
+.callout[data-callout^='rm-'] {
+	--callout-icon: lucide-highlighter;
+	--callout-color: rgb(var(--rm-color));
+	background-color: rgba(var(--rm-color), 0.1);
+}
+
+.callout[data-callout^='rm-'] .callout-icon {
+	color: rgb(var(--rm-color));
+}
+
+.callout[data-callout='rm-yellow'] {
+	--rm-color: 234, 179, 8;
+}
+
+.callout[data-callout='rm-green'] {
+	--rm-color: 34, 197, 94;
+}
+
+.callout[data-callout='rm-blue'] {
+	--rm-color: 59, 130, 246;
+}
+
+.callout[data-callout='rm-pink'] {
+	--rm-color: 236, 72, 153;
+}
