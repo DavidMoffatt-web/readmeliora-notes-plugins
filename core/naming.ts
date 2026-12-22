@@ -21,6 +21,12 @@ function shorten(name: string): string {
 /** A title as a file or page name: no characters the notes apps or file systems refuse, and not too long. */
 export function fileNameFor(title: string): string {
 	const cleaned = title
+		// Names end up in links in the daily note or journal, so they hold no inline code or Logseq macro.
+		// The zero-width spaces that made the title harmless go first, as they would hide the braces.
+		.replaceAll('\u200b', '')
+		.replaceAll('`', "'")
+		.replace(/\{{2,}/g, '{')
+		.replace(/\}{2,}/g, '}')
 		.replace(/[\\/:*?"<>|#^[\]\p{Cc}]/gu, ' ')
 		.replace(/\s+/g, ' ')
 		.trim()

@@ -74,6 +74,7 @@ function setup(changes: Partial<SyncState> = {}) {
 		}
 	};
 	const host: SyncHost = {
+		app: 'logseq',
 		words: { place: 'graph', note: 'page', daily: 'journal' },
 		say: (text, level) => void fake.said.push([text, level]),
 		started: (message) => {

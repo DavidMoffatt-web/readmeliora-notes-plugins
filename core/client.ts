@@ -37,6 +37,18 @@ async function withTimeout<T>(work: Promise<T>): Promise<T> {
 	}
 }
 
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+
+/** Whether the Device Key may be sent to this address: over https, or to this computer itself. */
+function secureServer(server: string): boolean {
+	try {
+		const { protocol, hostname } = new URL(server);
+		return protocol === 'https:' || (protocol === 'http:' && LOCAL_HOSTS.includes(hostname));
+	} catch {
+		return false;
+	}
+}
+
 export class ApiError extends Error {
 	readonly status: number;
 
@@ -51,6 +63,7 @@ const header = (response: HttpResponse, wanted: string): string =>
 
 export function createClient(http: Http, server: string, key = '') {
 	async function call(path: string, init: { method?: HttpRequest['method']; body?: unknown; etag?: string } = {}): Promise<HttpResponse> {
+		if (!secureServer(server)) throw new ApiError('The ReadMeliora address must start with https://.', 400);
 		const headers: Record<string, string> = { accept: 'application/json' };
 		if (key) headers.authorization = `Bearer ${key}`;
 		if (init.etag) headers['if-none-match'] = init.etag;

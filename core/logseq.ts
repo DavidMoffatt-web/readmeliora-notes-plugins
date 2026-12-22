@@ -16,6 +16,46 @@ export const PLACEHOLDER_PROPERTY = 'readmeliora-placeholder';
 
 const PROPERTY_LINE = /^([A-Za-z0-9_-]+):: ?(.*)$/;
 
+// Code fences as Logseq's parser reads them, which is not as Markdown does: any ``` or ~~~ line closes any
+// fence, whatever its length or what follows, and a fence nothing closes is none. A task or priority mark
+// may only precede one on a block's first line.
+const OPENER = /^[ \t\f\x1a]*(>[ \t\f\x1a>]*)?(?:#+[ \t\f\x1a]+)?(?:```|~~~)/;
+const FIRST_OPENER =
+	/^[ \t\f\x1a]*(>[ \t\f\x1a>]*)?(?:(?:#+|TODO|DOING|DONE|NOW|LATER|WAITING|WAIT|CANCELED|CANCELLED|IN-PROGRESS|STARTED|\[#.\])[ \t\f\x1a]+)*(?:```|~~~)/;
+const CLOSER = /^[ \t\f\x1a]*(?:```|~~~)/;
+const QUOTED_CLOSER = /^[ \t\f\x1a>]*(?:```|~~~)/;
+
+/** Which lines are code. Not those of a quoted fence, as a line there without `>` is outside the quote. */
+function codeLines(lines: string[]): boolean[] {
+	// The next line that could close a fence, from each line on; found once, so long text stays quick.
+	const next = (closer: RegExp) => {
+		const found = new Array<number>(lines.length + 1).fill(-1);
+		for (let i = lines.length - 1; i >= 0; i -= 1) found[i] = closer.test(lines[i]) ? i : found[i + 1];
+		return found;
+	};
+	const plain = next(CLOSER);
+	const quoted = next(QUOTED_CLOSER);
+	const code = lines.map(() => false);
+	for (let i = 0; i < lines.length; i += 1) {
+		const opener = (i ? OPENER : FIRST_OPENER).exec(lines[i]);
+		if (!opener) continue;
+		const end = (opener[1] ? quoted : plain)[i + 1];
+		if (end < 0) continue;
+		if (!opener[1]) code.fill(true, i, end + 1);
+		i = end;
+	}
+	return code;
+}
+
+/**
+ * A line Logseq reads as a property: any name without spaces, `::` and then space or the end, also behind
+ * the marks a block may start with.
+ */
+const PROPERTY =
+	/^([ \t\f\x1a]*(?:(?:[-*+]|#+|TODO|DOING|DONE|NOW|LATER|WAITING|WAIT|CANCELED|CANCELLED|IN-PROGRESS|STARTED|\[#.\])[ \t\f\x1a]+)*[^ \t\f\x1a]+?):(?=:(?:[ \t\f\x1a]|$))/;
+/** The same partway along a line: Logseq starts again after HTML or maths. */
+const LATER_PROPERTY = /((?:>|\$\$|\})[ \t\f\x1a]*[^ \t\f\x1a<>$}]*?):(?=:(?:[ \t\f\x1a]|$))/g;
+
 export interface Block {
 	uuid: string;
 	content: string;
@@ -26,10 +66,10 @@ export interface Block {
 export function splitBlock(content: string): { body: string; properties: Map<string, string> } {
 	const properties = new Map<string, string>();
 	const body: string[] = [];
-	let fenced = false;
-	for (const line of content.split('\n')) {
-		if (/^\s*```/.test(line)) fenced = !fenced;
-		const match = fenced ? null : PROPERTY_LINE.exec(line);
+	const lines = content.split('\n');
+	const code = codeLines(lines);
+	for (const [i, line] of lines.entries()) {
+		const match = code[i] ? null : PROPERTY_LINE.exec(line);
 		if (match) properties.set(match[1].toLowerCase(), match[2].trim());
 		else body.push(line);
 	}
@@ -44,19 +84,21 @@ export function joinBlock(body: string, properties: Map<string, string>): string
 	return [...lines, body].filter(Boolean).join('\n');
 }
 
-/** Keeps text from turning into blocks or properties of its own when Logseq writes it to the file. */
+/**
+ * Keeps text from turning into blocks or properties of its own when Logseq writes it to the file. What
+ * Logseq would read as a property is escaped in code too, so a fence read wrongly cannot let one through.
+ */
 export function safeText(text: string): string {
-	let fenced = false;
-	return text
-		.replace(/\r\n?/g, '\n')
-		.split('\n')
-		.map((line) => {
-			if (/^\s*```/.test(line)) fenced = !fenced;
-			if (fenced) return line;
-			return line.replace(/^(\s*)[-*+](\s|$)/, '$1•$2').replace(/^(\s*[A-Za-z0-9_-]+):(:)/, '$1:\u200b$2');
+	const lines = text.replace(/\r\n?/g, '\n').trim().split('\n');
+	const code = codeLines(lines);
+	return lines
+		.map((line, i) => {
+			const escaped = line.replace(PROPERTY, '$1:\u200b').replace(LATER_PROPERTY, '$1:\u200b');
+			if (code[i]) return escaped;
+			// `key::value` is no property to Logseq, but `splitBlock` would read one.
+			return escaped.replace(/^(\s*)[-*+](\s|$)/, '$1•$2').replace(/^(\s*[A-Za-z0-9_-]+):(:)/, '$1:\u200b$2');
 		})
-		.join('\n')
-		.trim();
+		.join('\n');
 }
 
 /**
@@ -144,7 +186,12 @@ export interface DesiredPage {
 }
 
 export function desiredPage(note: SyncedNote, server: string, renderer: Renderer): DesiredPage {
-	const clean = { ...note, title: safeText(note.title) };
+	const clean = {
+		...note,
+		title: safeText(note.title),
+		site: note.site === null ? null : safeText(note.site),
+		labels: note.labels.map(safeText)
+	};
 	const header = [renderer.header(clean, server)];
 	if (note.removed) header.push(REMOVED_NOTICE);
 	if (!note.highlights.length) header.push(EMPTY_NOTICE);
@@ -154,7 +201,12 @@ export function desiredPage(note: SyncedNote, server: string, renderer: Renderer
 			id: highlight.id,
 			// The template's own lines are trusted; only synced text can look like a block or property.
 			body: renderer
-				.highlight({ ...highlight, excerpt: safeText(highlight.excerpt) }, clean, server, null)
+				.highlight(
+					{ ...highlight, excerpt: safeText(highlight.excerpt), note: safeText(highlight.note), tags: highlight.tags.map(safeText) },
+					clean,
+					server,
+					null
+				)
 				.split('\n')
 				.map((line) => (PROPERTY_LINE.test(line) ? line.replace('::', ':\u200b:') : line))
 				.join('\n')
@@ -322,15 +374,15 @@ export function updatedProperties(existing: string, properties: Map<string, stri
 export function textBlocks(markdown: string): string[] {
 	const blocks: string[] = [];
 	let current: string[] = [];
-	let fenced = false;
 	const flush = () => {
 		const text = safeText(current.join('\n'));
 		if (text) blocks.push(text);
 		current = [];
 	};
-	for (const line of markdown.replace(/\r\n?/g, '\n').split('\n')) {
-		if (/^\s*```/.test(line)) fenced = !fenced;
-		if (!fenced && !line.trim()) flush();
+	const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+	const code = codeLines(lines);
+	for (const [i, line] of lines.entries()) {
+		if (!code[i] && !line.trim()) flush();
 		else current.push(line);
 	}
 	flush();

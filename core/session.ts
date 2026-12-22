@@ -2,6 +2,8 @@
 // to the pairing. `runSync` does the syncing; each plugin says where its state is and how to show things.
 import { ApiError, type Client } from './client.ts';
 import type { NoteFilter } from './filters.ts';
+import { inertWriter } from './inert.ts';
+import type { App } from './properties.ts';
 import { startingOver, type SyncState } from './state.ts';
 import { NOTHING_ON, dailyLine, failureLine, summary } from './summary.ts';
 import { StopSync, pairingGuard, runSync, type Choices, type NoteWriter } from './sync.ts';
@@ -41,6 +43,8 @@ export interface Words {
 }
 
 export interface SyncHost {
+	/** Which app the notes are for: each runs its own kinds of code. */
+	app: App;
 	words: Words;
 	/** `long` is for what takes a while to read. */
 	say(text: string, level: Level, long?: boolean): void;
@@ -96,7 +100,7 @@ export function createSession(host: SyncHost) {
 			const { cursor, pendingText, texts, scope, failed } = here.state();
 			const result = await runSync({
 				client,
-				writer,
+				writer: inertWriter(host.app, writer),
 				...here.choices(),
 				cursor,
 				pendingText,

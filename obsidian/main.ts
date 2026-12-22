@@ -17,6 +17,7 @@ export default class ReadMelioraPlugin extends Plugin {
 	private indexed: Promise<void> = Promise.resolve();
 	private settingTab: ReadMelioraSettingTab | null = null;
 	private readonly session = createSession({
+		app: 'obsidian',
 		words: { place: 'vault', note: 'note', daily: 'daily note' },
 		say: (text, _level, long) => void new Notice(`ReadMeliora: ${text}`, long ? 10_000 : undefined),
 		started: (message) => {

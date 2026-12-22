@@ -81,7 +81,7 @@ export class ReadMelioraSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('ReadMeliora address')
-			.setDesc('Only change this to pair with a test server.')
+			.setDesc('Only change this to pair with a test server. It must start with https://.')
 			.addText((text) =>
 				text
 					.setPlaceholder(DEFAULT_SERVER)

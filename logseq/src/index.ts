@@ -52,6 +52,7 @@ function graphTarget(graph: string): SyncTarget {
 }
 
 const session = createSession({
+	app: 'logseq',
 	words: { place: 'graph', note: 'page', daily: 'journal' },
 	say: message,
 	started: (text) => {

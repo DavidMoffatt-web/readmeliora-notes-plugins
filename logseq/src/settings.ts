@@ -74,7 +74,7 @@ export const schema = (server: string): SettingSchemaDesc[] => [
 	setting('nameTemplate', 'string', 'Page name template', `Empty uses the default, ${DEFAULT_NAME_TEMPLATE}. Nunjucks (Jinja2 syntax); variables are listed in the README.`, ''),
 	setting('headerTemplate', 'string', 'Header template', 'A block at the top of the page. Empty uses the default, which is none.', '', { inputAs: 'textarea' }),
 	setting('highlightTemplate', 'string', 'Highlight template', 'Each highlight block; the note goes in a block under it. Empty uses the default, shown in the README.', '', { inputAs: 'textarea' }),
-	setting('server', 'string', 'ReadMeliora address', 'Only change this to pair with a test server. A paired graph keeps the address it paired with.', DEFAULT_SERVER)
+	setting('server', 'string', 'ReadMeliora address', 'Only change this to pair with a test server. It must start with https://. A paired graph keeps the address it paired with.', DEFAULT_SERVER)
 ];
 
 const text = (value: unknown, fallback = ''): string => (typeof value === 'string' ? value : fallback);
