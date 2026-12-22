@@ -17,7 +17,7 @@ Suggestions and bug reports are welcome for both: open an issue on this reposito
 
 ## Code in saved text
 
-Code in saved text is made harmless before it is written, so that a saved page does not run anything in your notes app. Because of this, code samples can hold an invisible character, and a code block can lose its language. **Resync all** does the same for notes you already have.
+Code in saved text is made harmless before it is written, so that a saved page does not run anything in your notes app. Because of this, code samples can hold an invisible character, and a code block can lose its language.
 
 ## What both do
 
@@ -37,7 +37,7 @@ Code in saved text is made harmless before it is written, so that a saved page d
 - Fetch an article's text again only when it changes, and say when it was too long to send whole. Turning a setting on also goes through what you already have.
 - Handle an article deleted in ReadMeliora as you choose: remove its Library note, unless you have written in it, or keep it with the status `deleted`. A Library note you have written in is always kept.
 - Optionally add a line to today's daily note or journal after a sync, with links to at most 20 notes.
-- **Resync this note** (or page) and **Resync all** rewrite from ReadMeliora. **Resync all** also applies changed templates and filters.
+- **Resync this note** (or page) and **Resync all** rewrite from ReadMeliora. **Resync all** also applies changed templates and filters. An article's text is only fetched again if it changed, or if you deleted its Library note.
 - Templates in Nunjucks (Jinja2 syntax).
 
 ## Install: Obsidian
@@ -109,7 +109,11 @@ npm test          # tests for the shared code
 npm run build     # type-checks and builds main.js and logseq/dist/
 npm run package   # build, then build/logseq-readmeliora.zip
 npm run dev       # rebuilds on change
+npm run test:obsidian   # the plugin in the real Obsidian
+npm run test:logseq     # and in the real Logseq
 ```
+
+The last two need Linux with `xvfb` and Playwright. They download the apps once, use an empty vault or graph and a stand-in for ReadMeliora, and leave screenshots in `readmeliora-apps/run` in the temporary folder. `OBSIDIAN_VERSION` and `LOGSEQ_VERSION` pick another version.
 
 `core/` holds the shared logic with no Obsidian or Logseq imports, `obsidian/` the Obsidian plugin, `logseq/` the Logseq plugin. Obsidian's `manifest.json`, `main.js` and `styles.css` stay at the root, as its directory needs.
 
