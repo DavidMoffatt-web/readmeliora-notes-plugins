@@ -4,8 +4,8 @@ Two free plugins that sync your [ReadMeliora](https://readmeliora.com) highlight
 
 ## Status
 
-- **Obsidian: beta.**
-- **Logseq: experimental.** We don't use Logseq ourselves, so we depend on people who do to tell us what works and what doesn't.
+- **Obsidian: beta.** You may find bugs.
+- **Logseq: alpha.** We don't use Logseq ourselves, so we depend on people who do to tell us what works, what doesn't, and whether the layout makes sense in Logseq at all.
 
 Suggestions and bug reports are welcome for both: open an issue on this repository or email [support@readmeliora.com](mailto:support@readmeliora.com).
 
