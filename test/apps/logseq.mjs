@@ -71,7 +71,7 @@ async function shown(name, shot) {
 	await wait(1200);
 	await page.screenshot({ path: join(home, 'shots', `${shot}.png`) });
 	return page.evaluate(() =>
-		['.custom-query', '.macro', '.hiccup-ran'].filter((what) => document.querySelector(`#main-content-container ${what}`))
+		['.custom-query', '.macro', '.hiccup-ran', '.snippet-ran', 'iframe', 'a[href^="obsidian:"]'].filter((what) => document.querySelector(`#main-content-container ${what}`))
 	);
 }
 
@@ -104,7 +104,8 @@ await page.evaluate(async (pieces) => {
 	for (const piece of pieces) await logseq.api.append_block_in_page('By hand', piece);
 }, hostile.split('\n\n'));
 const live = await shown('By hand', 'by-hand');
-check('the same text put there by hand does run', live.includes('.custom-query') && live.includes('.hiccup-ran'), live.join());
+const all = ['.custom-query', '.hiccup-ran', '.snippet-ran', 'iframe', 'a[href^="obsidian:"]'];
+check('the same text put there by hand does run', all.every((what) => live.includes(what)), live.join());
 
 await page.evaluate(async () => {
 	const [, highlight] = await logseq.api.get_page_blocks_tree('ReadMeliora/Highlights/Plain article');

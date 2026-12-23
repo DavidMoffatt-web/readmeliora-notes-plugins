@@ -83,7 +83,7 @@ const read = (file) => readFileSync(join(vault, 'ReadMeliora', file), 'utf8');
 const contents = () => JSON.stringify(files().map((file) => [file, read(file)]));
 const inLibrary = () => files().filter((file) => file.startsWith('Library/'));
 
-/** Opens a note both ways; how many query results show. */
+/** Opens a note both ways; how many query results, frames and links that work the app show. */
 async function open(path, shot) {
 	let results = 0;
 	for (const mode of ['source', 'preview']) {
@@ -95,7 +95,9 @@ async function open(path, shot) {
 		);
 		await wait(700);
 		results += await page.evaluate(
-			() => document.querySelectorAll('.workspace-leaf.mod-active :is([class*=block-language-dataview], .dataview)').length
+			() =>
+				document.querySelectorAll('.workspace-leaf.mod-active :is([class*=block-language-dataview], .dataview, .markdown-preview-view iframe, a[href^="obsidian:"])')
+					.length
 		);
 		await page.screenshot({ path: join(home, 'shots', `${shot}-${mode}.png`) });
 	}
@@ -138,17 +140,18 @@ const colour = await page.evaluate(() => getComputedStyle(document.querySelector
 check('a highlight has its colour', colour === 'rgba(34, 197, 94, 0.1)', colour);
 
 // The same text put there by hand, to show that these checks can fail.
-const pieces = hostile.split('\n\n').slice(0, 7);
-let results = 0;
+const pieces = hostile.split('\n\n').slice(0, 14);
+const results = [];
 for (const [i, text] of pieces.entries()) {
 	await page.evaluate(async ([n, content]) => void (await app.vault.create(`By hand ${n}.md`, content)), [i, text]);
 	await wait(300);
-	results += await open(`By hand ${i}.md`, `by-hand-${i}`);
+	results.push(await open(`By hand ${i}.md`, `by-hand-${i}`));
 }
 await wait(1000);
-const expected = ['fence', 'quoted', 'inline', 'html', 'htmlinline', ...(templater ? ['templater'] : [])];
+const expected = ['fence', 'quoted', 'inline', 'html', 'htmlinline', 'indented', 'tilde', 'language', ...(templater ? ['templater'] : [])];
 const names = await ran();
-check('the same text put there by hand does run', results > 0 && expected.every((name) => names.includes(name)), `ran ${names}; ${results} results`);
+check('the same text put there by hand does run', results[6] > 0 && expected.every((name) => names.includes(name)), `ran ${names}; ${results} results`);
+check('and shows the frame and the links', results.slice(10).every((shown) => shown > 0), results.join());
 
 await page.evaluate(async () => {
 	const file = app.vault.getAbstractFileByPath('ReadMeliora/Highlights/Plain article.md');

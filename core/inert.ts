@@ -1,6 +1,8 @@
 // Text from web pages must never run as code in the notes app: not Dataview, Templater, Logseq macros or
-// queries, or any plugin's code block. It is applied to every value the server sends, also inside code, as
-// text can be written to fool a guess at where code starts and ends. The user's templates are trusted.
+// queries, or any plugin's code block. Nor may it put a web page, or a link that works the app, into a note:
+// only plain HTML such as a table is left, and links to the web, to an email address or without a scheme.
+// It is applied to every value the server sends, also inside code, as text can be written to fool a guess at
+// where code starts and ends. The user's templates are trusted.
 import type { App } from './properties.ts';
 import type { NoteWriter } from './sync.ts';
 import type { SyncedNote } from './types.ts';
@@ -31,7 +33,27 @@ function prefixLength(line: string): number {
 	return length;
 }
 
-/** What counts at the start or end of a line: code fences, and in Logseq drawers. */
+/**
+ * A `<` that starts a tag, or that could with the text after this value. Not of the tags an Item's tables
+ * are written with (Markdown has no table with a list or a table in it) when they hold nothing but what is
+ * listed, and not of a web or email address in `<>`.
+ */
+const TAG = new RegExp(
+	'<(?!https?://[^\\s<>]*>|(?:mailto:)?[\\w.+-]+@[\\w.-]+>|/?(?:a|abbr|b|blockquote|br|caption|del|div|em|figcaption|figure|h[1-6]|hr|i|img|kbd|li|mark|ol|p|s|section|small|span|strong|sub|sup|table|tbody|td|tfoot|th|thead|tr|u|ul)' +
+		'(?: (?:href|src)="https?://[^"<>\\s]*"| href="#[^"<>\\s]*"| (?:alt|title)="[^"<>\\r\\n]*"| (?:colspan|height|rowspan|start|value|width)="\\d+"| type="[1ai]"| scope="[a-z]+"| class="joplin-table-wrapper")*' +
+		' ?/?>)(?=[a-z/!?%]|$)',
+	'gi'
+);
+
+/**
+ * The `]` of a link or a link definition that goes anywhere but to the web, an email address or a place
+ * without a scheme. `&` and `\` can spell a scheme's letters or its colon.
+ */
+const LINK = /\](?=[(:][\s>]*(?![\s>]|<?\s*(?:https?|mailto):)<?\s*[^\s/?#()]*?[:&\\])/gi;
+/** The end of a scheme other than the web's: both apps can make a link of an address as it stands. */
+const SCHEME = /(?<=[a-z0-9+.-])(?<!(?<![a-z0-9+]|[a-z0-9+][.-])https?)(?=:\/\/)/gi;
+
+/** What counts at the start or end of a line: code fences, `=`, and in Logseq drawers. */
 function inertLine(app: App, line: string): string {
 	const at = prefixLength(line);
 	const start = line.slice(0, at);
@@ -45,6 +67,8 @@ function inertLine(app: App, line: string): string {
 		if (run.startsWith('`') && info.includes('`')) return app === 'obsidian' || allowed ? line : start + ZWSP + rest;
 		return start + run + (allowed ? kept : '');
 	}
+	// Dataview trims a code block too, so its first `=` can be on any line and after any indent.
+	if (rest.startsWith('=')) return start + ZWSP + rest;
 	if (app === 'obsidian') return line;
 	// A drawer, such as `:PROPERTIES:`. Logseq takes a zero-width space inside the colons as part of the name.
 	return line.replace(/(?<!\u200b):[^\s:]+:(?=[\s\x1a]*$)/, `${ZWSP}$&`);
@@ -58,17 +82,19 @@ export function inertText(app: App, text: string): string {
 		.map((part, i) => (i % 2 ? part : inertLine(app, part)))
 		.join('');
 	const safe = lines
-		// Templater runs this anywhere in a file.
-		.replace(/<(?=%)/g, `<${ZWSP}`)
-		// Raw HTML code can hold an inline query, or a language class.
-		.replace(/<(?=(?:code|pre)(?![a-z0-9-]))/gi, `<${ZWSP}`)
-		// Dataview's inline queries: it trims a code span and then looks for the prefix.
-		.replace(/`[\s>]*(?=\$?=)/g, `$&${ZWSP}`);
+		// Tags, and Templater's `<%`, which it runs anywhere in a file.
+		.replace(TAG, `<${ZWSP}`)
+		.replace(LINK, `]${ZWSP}`)
+		.replace(SCHEME, ZWSP)
+		// Dataview's inline queries: it trims a code span or block and then looks for the prefix.
+		.replace(/\$(?==)/g, () => `$${ZWSP}`)
+		.replace(/`[\s>]*(?==)/g, `$&${ZWSP}`);
 	if (app === 'obsidian') return safe;
 	return (
 		safe
-			// Logseq's macros, `#+` blocks and hiccup.
+			// Logseq's macros, `@@html:`, `#+` blocks and hiccup.
 			.replace(/\{(?=\{)/g, `{${ZWSP}`)
+			.replace(/@(?=@)/g, `@${ZWSP}`)
 			.replace(/#(?=\+)/g, `#${ZWSP}`)
 			.replace(/\[(?=:)/g, `[${ZWSP}`)
 			// Logseq also starts a block partway along a line, after HTML or maths, so a fence anywhere counts.
@@ -78,10 +104,17 @@ export function inertText(app: App, text: string): string {
 	);
 }
 
-/** An address is percent-encoded instead, as a zero-width space would break the link. */
+const encoded = (character: string) => `%${character.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`;
+const LATER_SCHEME = new RegExp(`${SCHEME.source}:`, 'gi');
+/** What stands before the colon of an address's scheme, or before what can spell one. */
+const OWN_SCHEME = /^[^/?#:&\\\u200b]*(?=[:&\\])/;
+
+/** A web address is percent-encoded instead, as a zero-width space would break the link. Any other scheme but `mailto` is broken. */
 function inertAddress(app: App, url: string): string {
-	const unsafe = app === 'logseq' ? /[<{}`\r\n]|\[(?=:)/g : /[<{}`\r\n]/g;
-	return inertText(app, url.replace(unsafe, (character) => encodeURIComponent(character)));
+	const unsafe = app === 'logseq' ? /[<{}`\r\n]|\[(?=:)|@(?=@)|\$(?==)/g : /[<{}`\r\n]|\$(?==)/g;
+	const safe = url.replace(unsafe, encoded).replace(LINK, encoded);
+	if (/^https?:\/\//i.test(safe)) return inertText(app, safe.replace(LATER_SCHEME, '%3A'));
+	return inertText(app, /^mailto:/i.test(safe) ? safe : safe.replace(OWN_SCHEME, `$&${ZWSP}`));
 }
 
 export function inertNote(app: App, note: SyncedNote): SyncedNote {

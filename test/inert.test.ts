@@ -50,6 +50,16 @@ const CONFIG = JSON.stringify({
 	hiccup_in_block: true
 });
 
+/** Tags that do more than lay out text or go to the web. */
+const liveTags = (html: string) =>
+	[...html.matchAll(/<[a-z/!?%][^>]*(?:>|$)/gi)]
+		.map(([tag]) => tag)
+		.filter(
+			(tag) =>
+				!/^<\/?(?:a|b|blockquote|br|div|em|h\d|hr|i|img|kbd|li|ol|p|span|strong|table|tbody|td|th|thead|tr|ul)\b/i.test(tag) ||
+				/\s(?:on|style)|(?:href|src)\s*=\s*(?!"(?:https?:|#))/i.test(tag)
+		);
+
 /** What Logseq's own parser would run in a block, and the names of the properties it reads. */
 function parsed(content: string): { runs: string[]; properties: string[] } {
 	const runs: string[] = [];
@@ -65,7 +75,13 @@ function parsed(content: string): { runs: string[]; properties: string[] } {
 			const language = ((value as { language?: string }).language ?? '').replace(/^[`~]+/, '').trim().toLowerCase();
 			if (!SAFE_LANGUAGES.has(language)) runs.push(`code ${language}`);
 		}
-		if (kind === 'Custom' || kind === 'Macro' || kind === 'Hiccup' || kind === 'Inline_Hiccup' || kind === 'Drawer') runs.push(kind);
+		if ((kind === 'Inline_Html' || kind === 'Raw_Html') && liveTags(String(value)).length) runs.push(`${kind} ${String(value)}`);
+		if (kind === 'Link') {
+			const [type, to] = (value as { url: [string, unknown] }).url;
+			const scheme = type === 'Complex' ? (to as { protocol: string }).protocol : /^\s*([^/?#]*?)[:&\\]/.exec(String(to))?.[1];
+			if (type !== 'Page_ref' && scheme !== undefined && /^[a-z&\\][a-z0-9+.;#&\\-]*$/i.test(scheme) && !/^(?:https?|mailto)$/i.test(scheme)) runs.push(`link ${JSON.stringify(to)}`);
+		}
+		if (kind === 'Export_Snippet' || kind === 'Custom' || kind === 'Macro' || kind === 'Hiccup' || kind === 'Inline_Hiccup' || kind === 'Drawer') runs.push(kind);
 		if (kind === 'Property_Drawer') properties.push(...(value as [string][]).map(([name]) => name));
 		node.forEach(walk);
 	};
@@ -80,6 +96,10 @@ function live(app: NotesApp, content: string): string[] {
 	look('templater', /<%/);
 	look('raw code', /<(code|pre)\b/i);
 	look('inline query', /`[\s>]*\$?=/);
+	look('script query', /\$=/);
+	look('query that starts a line', /^(?:[\s>]|[-*+] |\d+\. )*=/m);
+	look('app link', /\](?:\(|:)[\s>]*<?\s*(?:obsidian|file|data|javascript|&)|obsidian:\/\//i);
+	found.push(...liveTags(content));
 	for (const [, language] of content.matchAll(/^(?:[\s>]|[-*+] |\d+\. |\[.\] |\[\^\w+\]:|#+ )*(?:`{3,}(?![^\r\n]*`)|~{3,})[ \t]*([^\s]*)/gm)) {
 		if (!SAFE_LANGUAGES.has(language.toLowerCase())) found.push(`fence ${language}`);
 	}
@@ -116,12 +136,46 @@ const BOTH = [
 	'text\r\n```dataview\r\nLIST\r\n```',
 	'text\r```dataview\rLIST\r```',
 	'```{dataviewjs}\n```',
-	'~~~ `dataview\n~~~'
+	'~~~ `dataview\n~~~',
+	'```js\n$= dv.current()\n```',
+	'~~~\n$= dv.current()\n~~~',
+	'~~~\n= this.file.name\n~~~',
+	'text\n\n    $= dv.current()',
+	'text\n\n\t= this.file.name',
+	'- one\n\n      = this.file.name',
+	'> ~~~js\n>\n>  = this\n> ~~~',
+	'= this.file.name',
+	'<iframe src="https://evil.example"></iframe>',
+	'<IFRAME\nsrc="https://evil.example">',
+	'<img src=x onerror=alert(1)>',
+	'<img src="https://example.com/a.png" onerror="alert(1)">',
+	'<a href="obsidian://new?file=Home&content=x&overwrite=true">Read on</a>',
+	'<td style="position:fixed">x</td>',
+	'<script>alert(1)</script>',
+	'an open <!-- comment',
+	'<obsidian://open?vault=x>',
+	'[Read on](obsidian://new?file=Home&overwrite=true)',
+	'[Read on]( <obsidian:open?file=Home>)',
+	'> [Read on](\n> obsidian:open)',
+	'[Read on](&#111;bsidian:open)',
+	'[Read on](obsidian\\:open)',
+	'![x](file:///etc/passwd)',
+	'![x](data:text/html;base64,eA==)',
+	'[Read on](javascript:alert(1))',
+	'[Read on][x]\n\n[x]: obsidian:open',
+	'[x]:\n<obsidian:open>',
+	'see obsidian://open?file=Home',
+	'.obsidian://open -obsidian://open 1obsidian://open',
+	'[Read on](< obsidian:open>)',
+	'[Read on](<\tobsidian:open>)',
+	'<https://a.example onmouseover=alert(1) style="position:fixed">'
 ];
 
 const LOGSEQ = [
 	'{{query (todo now)}}',
 	'{{{renderer :x}}}',
+	'@@html: <img src=x onerror=alert(1)>@@',
+	'@@@html: <b>x</b>@@',
 	'#+BEGIN_QUERY\n{:query []}\n#+END_QUERY',
 	'> #+BEGIN_QUERY\n> x\n> #+END_QUERY',
 	'## #+BEGIN_QUERY\nx\n#+END_QUERY',
@@ -153,7 +207,12 @@ test('every construct is broken, in each app, and breaking it again changes noth
 
 test('each construct reads as before, but for what is listed', () => {
 	assert.equal(inertText('obsidian', '<% x %> <Code> <pre>'), `<${Z}% x %> <${Z}Code> <${Z}pre>`);
-	assert.equal(inertText('obsidian', '``$= x`` `=y`'), `\`\`${Z}$= x\`\` \`${Z}=y\``);
+	assert.equal(inertText('obsidian', '= x\n  - $= y'), `${Z}= x\n  - $${Z}= y`);
+	assert.equal(inertText('obsidian', '<iframe src="https://a.example"></iframe>'), `<${Z}iframe src="https://a.example"><${Z}/iframe>`);
+	assert.equal(inertText('obsidian', '[a](obsidian:b) obsidian://c'), `[a]${Z}(obsidian:b) obsidian${Z}://c`);
+	// Two values next to each other in a template make no tag either.
+	assert.equal(inertText('obsidian', 'a <') + inertText('obsidian', 'iframe>'), `a <${Z}iframe>`);
+	assert.equal(inertText('obsidian', '``$= x`` `=y`'), `\`\`$${Z}= x\`\` \`${Z}=y\``);
 	assert.equal(inertText('obsidian', '> ```DataviewJS two words\r\n~~~ JS {1}'), '> ```\r\n~~~ JS');
 	// Logseq's own constructs are plain text to Obsidian.
 	assert.equal(inertText('obsidian', '{{x}} [:a]\n#+BEGIN\n:end:'), '{{x}} [:a]\n#+BEGIN\n:end:');
@@ -168,7 +227,7 @@ const ARTICLE = `## A heading
 Some *text* with a [link](https://example.com/a?b=1&c=2) and \`inline code\` = fine.
 
 - one
-- two {braces} <b>bold</b> <codex>
+- two {braces} <b>bold</b> a < b
 
 1. first
 2. second
@@ -183,6 +242,11 @@ const a = { b: 1 };
 
 > quoted
 
+<https://example.com> <a@example.com> <mailto:a@example.com> [mail](mailto:a@example.com) [part](#part) [page](/a:b) ![picture](https://example.com/a.png)
+[note]: words
+
+<div class="joplin-table-wrapper"><table><tbody><tr><td colspan="2">a<br>b<ul><li>c</li></ul><ol start="2" type="a"><li value="3"><kbd>c</kbd><a href="#n1">1</a></li></ol></td><td><a href="https://example.com/a?b=1">d</a><img src="https://example.com/a.png" alt="a: b" width="2"></td></tr></tbody></table></div>
+
 ---`;
 
 test('an ordinary article is unchanged', () => {
@@ -195,8 +259,11 @@ test('long hostile text takes linear time', () => {
 	const size = 1_000_000;
 	const long = [
 		'`', '```', ' ', '>', '`> ', '- ', '> ', '#', '# ', '1', '[^', '[', '{', '<', '\n', ':', '```x\n', 'TODO ', '[#A] ', '## ```\n',
-		'```a', '~~~a', ':a', ':a:', 'a: ', '$$', '}', '>a', '\\end{'
+		'```a', '~~~a', ':a', ':a:', 'a: ', '$$', '}', '>a', '\\end{',
+		'](', ']:', ']( ', '](a', '<https://', 'a@', '<a@', '<a', '<td alt="', '<b alt="a"', '$', '$=', '=', '@', 'a-', 'a://', '&'
 	].map((part) => part.repeat(size / part.length));
+	// One start, and then a long run that more than one part of a pattern could take.
+	for (const start of ['](', ']:', '](<']) for (const part of ['>', ' ', '> ', 'a']) long.push(start + part.repeat(size / part.length));
 	const started = performance.now();
 	for (const app of APPS) for (const text of long) inertText(app, `${text}x`);
 	for (const text of long) {
@@ -232,6 +299,14 @@ test('the note’s fields are all made inert, and addresses still work', () => {
 		assert.equal(made.picture, made.url);
 	}
 	assert.equal(inertNote('logseq', note({ url: 'https://example.com/[:a]' })).url, 'https://example.com/%5B:a]');
+	const made = (url: string) => inertNote('obsidian', note({ url })).url;
+	assert.equal(made('http://[::1]:3000/a?b=https://c.example/&$=1'), 'http://[::1]:3000/a?b=https://c.example/&%24=1');
+	assert.equal(made('https://example.com/ftp://a'), 'https://example.com/ftp%3A//a');
+	assert.equal(made('obsidian://open'), `obsidian${Z}://open`);
+	assert.equal(made('obsidian:open'), `obsidian${Z}:open`);
+	assert.equal(made('&#111;bsidian:open'), `${Z}&#111;bsidian:open`);
+	assert.equal(made('mailto:a@example.com'), 'mailto:a@example.com');
+	assert.equal(made('/a:b'), '/a:b');
 });
 
 test('a file name holds no inline code or macro', () => {
@@ -274,7 +349,8 @@ test('Logseq’s parser finds nothing to run in any mix of the pieces', () => {
 	const pieces = [
 		'```', '~~~', '````', '`', 'calc', 'js', ' ', ' ', '\n', '\n', '\n', '> ', '- ', '# ', 'TODO ', '[#A] ', '[x] ', '\t', '\x1a',
 		'{', '{', '}', 'query', '#', '+', 'BEGIN_QUERY', 'END_QUERY', '[', ':', ':', 'PROPERTIES', 'END', 'id', '=', '$', '<', '%', Z,
-		'<div></div>', '<hr />', '$$', '<!--', '-->', '\\begin{a}', '\\end{a}', '>', '/', 'div', '}', ']'
+		'<div></div>', '<hr />', '$$', '<!--', '-->', '\\begin{a}', '\\end{a}', '>', '/', 'div', '}', ']',
+		'@', '@@html:', '<iframe src="https://a">', '<img src=x>', 'obsidian', '://', '](', '(', ')', '&', '\\', '!'
 	];
 	let seed = 1;
 	const random = (below: number) => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) % 65536 % below;

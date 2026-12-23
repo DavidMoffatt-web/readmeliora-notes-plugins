@@ -15,9 +15,9 @@ Suggestions and bug reports are welcome for both: open an issue on this reposito
 - **The plugins use the network.** They connect to `readmeliora.com` to fetch your highlights, labels, screenshot images and, if you turn it on, article text. Pictures in article text and cover pictures are links to the original sites, which your notes app loads from them. Nothing from your vault or graph is sent. The only thing sent from your side is what pairing needs (the pairing code and the vault or graph name), the unpair request, and the device key and sync position that come with each fetch.
 - A paired vault or graph can only read. Revoke it at any time under **Settings › Devices** in ReadMeliora.
 
-## Code in saved text
+## Code, tags and links in saved text
 
-Code in saved text is made harmless before it is written, so that a saved page does not run anything in your notes app. Because of this, code samples can hold an invisible character, and a code block can lose its language.
+Code in saved text is made harmless before it is written, so that a saved page does not run anything in your notes app. The same goes for HTML tags other than plain ones such as a table's, and for links that open an app instead of a web page: they show as text. Because of this, the text can hold an invisible character, and a code block can lose its language.
 
 ## What both do
 
