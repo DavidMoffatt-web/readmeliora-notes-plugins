@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ApiError, TIMEOUT_MS, createClient, type HttpRequest, type HttpResponse } from '../core/client.ts';
 import { labelList, matchesFilter } from '../core/filters.ts';
-import { formatJournalDate, journalDay } from '../core/journal.ts';
 import { cleanFolder, fileNameFor, placeName } from '../core/naming.ts';
 import { parseSyncPage } from '../core/parse.ts';
 import { cleanServer, packPendingText, packTexts, pairingPage, readPendingText, readTexts, templateSetting } from '../core/settings.ts';
@@ -185,14 +184,6 @@ test('the daily line has at most 20 links', () => {
 	assert.equal(line.match(/\[\[/g)?.length, 20);
 	assert.match(line, /\[\[N19\]\] and 3 more$/);
 	assert.doesNotMatch(dailyLine({ ...result, links: links.slice(0, 20) }) ?? '', /more/);
-});
-
-test('journal dates', () => {
-	const date = new Date(2026, 11, 21);
-	assert.equal(journalDay(date), 20261221);
-	assert.equal(formatJournalDate(date, 'MMM do, yyyy'), 'Dec 21st, 2026');
-	assert.equal(formatJournalDate(date, 'yyyy-MM-dd EEEE'), '2026-12-21 Monday');
-	assert.equal(formatJournalDate(new Date(2026, 0, 12), 'do MMMM'), '12th January');
 });
 
 test('unchanged text is asked for by ETag, and a refused header is retried without it', async () => {

@@ -14,5 +14,5 @@
 		"skipLibCheck": true,
 		"noEmit": true
 	},
-	"include": ["core/**/*.ts", "obsidian/**/*.ts", "logseq/src/**/*.ts", "test/**/*.ts"]
+	"include": ["core/**/*.ts", "obsidian/**/*.ts", "test/**/*.ts"]
 }

@@ -40,14 +40,6 @@ test('an empty template means the default, and names are safe', () => {
 	assert.equal(renderer.name(note({ title: 'A/B: c?' }), SERVER), 'A B c');
 });
 
-test('the default Logseq block', () => {
-	const renderer = new Renderer({}, LOGSEQ_HIGHLIGHT_TEMPLATE);
-	assert.equal(
-		renderer.highlight(highlight({ tags: ['a'], page: 4 }), note(), SERVER, null),
-		`> A kettle takes its time.\n\nPage 4 · [Open in ReadMeliora](${SERVER}/app/library/abc?highlight=h1)\nTags: a`
-	);
-});
-
 test('templates render in a browser bundle with no Node modules', async () => {
 	const built = await esbuild.build({
 		stdin: {

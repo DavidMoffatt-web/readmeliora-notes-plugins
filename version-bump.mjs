@@ -11,7 +11,3 @@ write('manifest.json', manifest);
 const versions = read('versions.json');
 versions[targetVersion] = manifest.minAppVersion;
 write('versions.json', versions);
-
-const logseq = read('logseq/package.json');
-logseq.version = targetVersion;
-write('logseq/package.json', logseq);

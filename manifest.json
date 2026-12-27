@@ -1,7 +1,7 @@
 {
 	"id": "readmeliora",
 	"name": "ReadMeliora",
-	"version": "0.3.2",
+	"version": "0.3.3",
 	"minAppVersion": "1.6.6",
 	"description": "Sync your ReadMeliora highlights and articles into your vault. In beta.",
 	"author": "David Moffatt",

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ApiError, type Client } from '../core/client.ts';
-import { idValue, keysForId } from '../core/logseq.ts';
 import { readFailed } from '../core/settings.ts';
 import { textPathFor } from '../core/library.ts';
 import {
@@ -450,9 +449,10 @@ test('only asks for the real key behind the one the notes app holds', async () =
 		write: async () => ({ status: 'updated', link: 'x', highlights: 0 }),
 		writeText: async () => {},
 		hasText: () => false,
-		keysFor: keysForId
+		// Logseq keeps a line break in a key as two characters.
+		keysFor: (id) => [id.replaceAll('\\n', '\n'), id]
 	};
-	assert.ok((await f.run({ writer, only: idValue('a\nb') })).found);
+	assert.ok((await f.run({ writer, only: 'a\\nb' })).found);
 	assert.deepEqual(f.state.notesAsked, ['a\nb']);
 	assert.deepEqual(f.state.asked, []);
 });

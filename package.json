@@ -1,7 +1,7 @@
 {
 	"name": "readmeliora-notes-plugins",
-	"version": "0.3.2",
-	"description": "Sync your ReadMeliora highlights into Obsidian and Logseq.",
+	"version": "0.3.3",
+	"description": "Sync your ReadMeliora highlights and articles into Obsidian.",
 	"private": true,
 	"type": "module",
 	"scripts": {
@@ -9,24 +9,18 @@
 		"typecheck": "tsc --noEmit",
 		"test": "node --import ./test/window.ts --test \"test/*.test.ts\"",
 		"test:obsidian": "npm run build && xvfb-run -a node test/apps/obsidian.mjs",
-		"test:logseq": "npm run package && xvfb-run -a node test/apps/logseq.mjs",
 		"build": "npm run typecheck && node esbuild.config.mjs production",
-		"package": "npm run build && node scripts/package-logseq.mjs",
-		"version": "node version-bump.mjs && git add manifest.json versions.json logseq/package.json"
+		"version": "node version-bump.mjs && git add manifest.json versions.json"
 	},
 	"author": "David Moffatt",
 	"devDependencies": {
 		"@types/node": "^22.20.5",
 		"@types/nunjucks": "^3.2.6",
 		"esbuild": "^0.28.2",
-		"mldoc": "^1.5.7",
 		"obsidian": "^1.14.4",
 		"typescript": "^5.9.3"
 	},
 	"license": "MIT",
-	"workspaces": [
-		"logseq"
-	],
 	"engines": {
 		"node": ">=22.18"
 	},

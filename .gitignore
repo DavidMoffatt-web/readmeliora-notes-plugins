@@ -1,7 +1,5 @@
 node_modules/
 main.js
-logseq/dist/
-build/
 *.map
 data.json
 .DS_Store

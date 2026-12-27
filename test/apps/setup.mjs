@@ -1,4 +1,4 @@
-// Fetches the real apps once, and what both runs share. Needs Linux with xvfb, and Playwright.
+// Fetches the real Obsidian once, and what the run needs. Needs Linux with xvfb, and Playwright.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -8,7 +8,6 @@ import { join } from 'node:path';
 export const REPO = join(import.meta.dirname, '../..');
 export const APPS = process.env.APPS_DIR ?? join(tmpdir(), 'readmeliora-apps');
 const OBSIDIAN = process.env.OBSIDIAN_VERSION ?? '1.15.1';
-const LOGSEQ = process.env.LOGSEQ_VERSION ?? '0.10.9';
 const GITHUB = 'https://github.com';
 
 function playwright() {
@@ -45,15 +44,6 @@ export function obsidianApp() {
 		rmSync(join(part, 'app.tar.gz'));
 	});
 	return join(path, 'obsidian');
-}
-
-export function logseqApp() {
-	const path = fetched(`logseq-${LOGSEQ}`, (part) => {
-		curl(`${GITHUB}/logseq/logseq/releases/download/${LOGSEQ}/Logseq-linux-x64-${LOGSEQ}.zip`, join(part, 'app.zip'));
-		execFileSync('unzip', ['-q', 'app.zip'], { cwd: part });
-		rmSync(join(part, 'app.zip'));
-	});
-	return join(path, 'Logseq-linux-x64', 'Logseq');
 }
 
 /** A community plugin of Obsidian's, or null when this Obsidian is too old for it. */
