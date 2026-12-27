@@ -1,9 +1,11 @@
 name: Release
 
+# Push a tag with the version, or run it by hand on main: that run makes the tag too.
 on:
   push:
     tags:
       - '*'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -17,10 +19,14 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Check that the tag is the version
+      - name: Check that the files and the tag have the same version
         run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"
+          elif [ "$GITHUB_REF_NAME" = main ]; then version="$(node -p "require('./manifest.json').version")"
+          else echo "Run this on main"; exit 1; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
           for file in manifest.json logseq/package.json package.json; do
-            test "$(node -p "require('./$file').version")" = "$GITHUB_REF_NAME" || { echo "$file is not at $GITHUB_REF_NAME"; exit 1; }
+            test "$(node -p "require('./$file').version")" = "$version" || { echo "$file is not at $version"; exit 1; }
           done
       - run: npm ci
       - run: npm test
@@ -29,7 +35,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "$GITHUB_REF_NAME"
+          gh release create "$VERSION" --target "$GITHUB_SHA"
           main.js manifest.json styles.css build/logseq-readmeliora.zip
-          --title "$GITHUB_REF_NAME"
+          --title "$VERSION"
           --notes "Obsidian: main.js, manifest.json and styles.css. Logseq: logseq-readmeliora.zip."
