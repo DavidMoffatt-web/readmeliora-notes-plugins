@@ -24,6 +24,7 @@ const LANGUAGES = new Set(
  * labels and headings. Taken one at a time, so there is nothing to backtrack over. \x1a is space to Logseq.
  */
 const PREFIX =
+	// eslint-disable-next-line no-control-regex -- \x1a is space to Logseq
 	/[^\S\r\n]+|[\x1a>]+|(?:[-*+]|\d+[.)])(?=\s)|\[\^[^\]\r\n]*\]:|\[#?[^\]\r\n]\]|#+(?=\s)|TODO|DOING|DONE|NOW|LATER|WAITING|WAIT|CANCELED|CANCELLED|IN-PROGRESS|STARTED/y;
 
 function prefixLength(line: string): number {
@@ -81,6 +82,7 @@ function inertLine(app: App, line: string): string {
 	if (rest.startsWith('=')) return start + ZWSP + rest;
 	if (app === 'obsidian') return line;
 	// A drawer, such as `:PROPERTIES:`. Logseq takes a zero-width space inside the colons as part of the name.
+	// eslint-disable-next-line no-control-regex -- \x1a is space to Logseq
 	return line.replace(/(^|[^\u200b])(:[^\s:]+:)(?=[\s\x1a]*$)/, `$1${ZWSP}$2`);
 }
 

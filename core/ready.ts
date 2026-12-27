@@ -16,11 +16,11 @@ export function waitFor(
 		const done = () => {
 			if (finished) return;
 			finished = true;
-			clearTimeout(timer);
+			window.clearTimeout(timer);
 			unsubscribe?.();
 			resolve();
 		};
-		const timer = setTimeout(done, timeoutMs);
+		const timer = window.setTimeout(done, timeoutMs);
 		unsubscribe = subscribe(done);
 	});
 }

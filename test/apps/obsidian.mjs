@@ -153,6 +153,44 @@ const names = await ran();
 check('the same text put there by hand does run', results[6] > 0 && expected.every((name) => names.includes(name)), `ran ${names}; ${results} results`);
 check('and shows the frame and the links', results.slice(10).every((shown) => shown > 0), results.join());
 
+// The settings, which Obsidian draws in two ways depending on its version.
+await page.evaluate(() => {
+	app.setting.open();
+	app.setting.openTabById('readmeliora');
+});
+await wait(1500);
+const shown = await page.evaluate(() => {
+	const rows = [...app.plugins.plugins.readmeliora.settingTab.containerEl.querySelectorAll('.setting-item')];
+	return rows.map((row) => ({
+		name: row.querySelector('.setting-item-name')?.textContent ?? '',
+		desc: row.querySelector('.setting-item-description')?.textContent ?? '',
+		controls: row.querySelectorAll('button, input, select, textarea, .clickable-icon').length
+	}));
+});
+const wanted =
+	"Connection,Folder,Highlights,Full text of highlighted articles,Sync all items,Sync automatically,Deleted in ReadMeliora,What syncs,Only these labels,Only Items with notes,,Add syncs to today's daily note,Templates,,Note name,Header,Highlight,Feedback";
+const bare = 'What syncs,Templates,,Feedback';
+const namesOf = (rows) => rows.map(({ name }) => name).join();
+check('every setting is there once, with its controls', namesOf(shown) === wanted && namesOf(shown.filter(({ controls }) => !controls)) === bare, JSON.stringify(shown));
+check('and its description', namesOf(shown.filter(({ desc }) => !desc)) === 'What syncs,Templates', JSON.stringify(shown));
+const toggled = await page.evaluate(async () => {
+	const plugin = app.plugins.plugins.readmeliora;
+	const toggle = (name) =>
+		[...plugin.settingTab.containerEl.querySelectorAll('.setting-item')]
+			.find((row) => row.querySelector('.setting-item-name')?.textContent === name)
+			.querySelector('.checkbox-container');
+	const states = () => ['Full text of highlighted articles', 'Sync all items'].map((name) => toggle(name).classList.contains('is-enabled'));
+	const before = states();
+	toggle('Sync all items').click();
+	await new Promise((done) => setTimeout(done, 800));
+	const off = [...states(), (await plugin.loadData()).allItems];
+	toggle('Sync all items').click();
+	await new Promise((done) => setTimeout(done, 3000));
+	return JSON.stringify([before, off, [...states(), (await plugin.loadData()).allItems]]);
+});
+check('a setting is kept, and changes the ones that depend on it', toggled === '[[true,true],[false,false,false],[true,true,true]]', toggled);
+await page.evaluate(() => app.setting.close());
+
 await page.evaluate(async () => {
 	const file = app.vault.getAbstractFileByPath('ReadMeliora/Highlights/Plain article.md');
 	await app.vault.append(file, '\nMy own words');

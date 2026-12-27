@@ -9,6 +9,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
@@ -31,6 +33,14 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run package
+      - name: Sign the files, so that anyone can check they were built here
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            main.js
+            manifest.json
+            styles.css
+            build/logseq-readmeliora.zip
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}

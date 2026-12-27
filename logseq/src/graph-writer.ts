@@ -49,7 +49,7 @@ export async function findPages(property: string): Promise<Map<string, PageRef>>
 	const rows: unknown[] = [];
 	for (const query of propertyQueries(property)) {
 		const result = await logseq.DB.datascriptQuery<unknown>(query);
-		if (Array.isArray(result)) rows.push(...result);
+		if (Array.isArray(result)) rows.push(...(result as unknown[]));
 	}
 	return pageIndex(rows, property);
 }
@@ -86,7 +86,9 @@ function guardedEditor(check: () => Promise<void>) {
 		},
 		async insert(uuid: string, content: string, at: { sibling: boolean; before: boolean }): Promise<string> {
 			await check();
-			return added(await logseq.Editor.insertBlock(uuid, content, { ...at, focus: false }), 'a page');
+			// Logseq takes `focus`, though its types leave it out.
+			const options = { ...at, focus: false };
+			return added(await logseq.Editor.insertBlock(uuid, content, options), 'a page');
 		},
 		async insertUnder(uuid: string, contents: string[]): Promise<void> {
 			await check();
@@ -214,8 +216,13 @@ export class GraphWriter implements NoteWriter {
 	}
 
 	private editorFor(page: string): PageEditor {
-		const { append, insert, update, remove } = this.editor;
-		return { append: (content) => append(page, content), insert, update, remove };
+		const editor = this.editor;
+		return {
+			append: (content) => editor.append(page, content),
+			insert: (uuid, content, at) => editor.insert(uuid, content, at),
+			update: (uuid, content) => editor.update(uuid, content),
+			remove: (uuid) => editor.remove(uuid)
+		};
 	}
 
 	private async writeProperties(

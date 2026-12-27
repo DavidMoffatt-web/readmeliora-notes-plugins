@@ -15,7 +15,7 @@ export const obsidianHttp: Http = async (request) => {
 		// A getter that throws when the body is not JSON.
 		get json(): unknown {
 			try {
-				return response.json;
+				return response.json as unknown;
 			} catch {
 				return undefined;
 			}

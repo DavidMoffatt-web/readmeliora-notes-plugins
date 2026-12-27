@@ -19,11 +19,13 @@ const PROPERTY_LINE = /^([A-Za-z0-9_-]+):: ?(.*)$/;
 // Code fences as Logseq's parser reads them, which is not as Markdown does: any ``` or ~~~ line closes any
 // fence, whatever its length or what follows, and a fence nothing closes is none. A task or priority mark
 // may only precede one on a block's first line.
+/* eslint-disable no-control-regex -- \x1a is space to Logseq */
 const OPENER = /^[ \t\f\x1a]*(>[ \t\f\x1a>]*)?(?:#+[ \t\f\x1a]+)?(?:```|~~~)/;
 const FIRST_OPENER =
 	/^[ \t\f\x1a]*(>[ \t\f\x1a>]*)?(?:(?:#+|TODO|DOING|DONE|NOW|LATER|WAITING|WAIT|CANCELED|CANCELLED|IN-PROGRESS|STARTED|\[#.\])[ \t\f\x1a]+)*(?:```|~~~)/;
 const CLOSER = /^[ \t\f\x1a]*(?:```|~~~)/;
 const QUOTED_CLOSER = /^[ \t\f\x1a>]*(?:```|~~~)/;
+/* eslint-enable no-control-regex -- the end of those */
 
 /** Which lines are code. Not those of a quoted fence, as a line there without `>` is outside the quote. */
 function codeLines(lines: string[]): boolean[] {
@@ -51,10 +53,12 @@ function codeLines(lines: string[]): boolean[] {
  * A line Logseq reads as a property: any name without spaces, `::` and then space or the end, also behind
  * the marks a block may start with.
  */
+/* eslint-disable no-control-regex -- \x1a is space to Logseq */
 const PROPERTY =
 	/^([ \t\f\x1a]*(?:(?:[-*+]|#+|TODO|DOING|DONE|NOW|LATER|WAITING|WAIT|CANCELED|CANCELLED|IN-PROGRESS|STARTED|\[#.\])[ \t\f\x1a]+)*[^ \t\f\x1a]+?):(?=:(?:[ \t\f\x1a]|$))/;
 /** The same partway along a line: Logseq starts again after HTML or maths. */
 const LATER_PROPERTY = /((?:>|\$\$|\})[ \t\f\x1a]*[^ \t\f\x1a<>$}]*?):(?=:(?:[ \t\f\x1a]|$))/g;
+/* eslint-enable no-control-regex -- the end of those */
 
 export interface Block {
 	uuid: string;

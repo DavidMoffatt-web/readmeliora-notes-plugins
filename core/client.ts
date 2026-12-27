@@ -26,14 +26,14 @@ export type Model = 'obsidian' | 'logseq';
 export const TIMEOUT_MS = 2 * 60 * 1000;
 
 async function withTimeout<T>(work: Promise<T>): Promise<T> {
-	let timer: ReturnType<typeof setTimeout> | undefined;
+	let timer: number | undefined;
 	const late = new Promise<never>((_, reject) => {
-		timer = setTimeout(() => reject(new Error('Timed out.')), TIMEOUT_MS);
+		timer = window.setTimeout(() => reject(new Error('Timed out.')), TIMEOUT_MS);
 	});
 	try {
 		return await Promise.race([work, late]);
 	} finally {
-		clearTimeout(timer);
+		window.clearTimeout(timer);
 	}
 }
 
