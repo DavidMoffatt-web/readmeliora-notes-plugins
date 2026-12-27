@@ -2,7 +2,7 @@
 
 A free plugin that syncs your [ReadMeliora](https://readmeliora.com) highlights into your vault: one note per article, with your highlights and notes in reading order, kept up to date as you read. It can also save the articles themselves, with their text. Sync goes one way, from ReadMeliora to Obsidian.
 
-![A note in Obsidian with the highlights of an article, each in its colour](https://raw.githubusercontent.com/DavidMoffatt-web/readmeliora-notes-plugins/main/docs/obsidian.png)
+![A note in Obsidian with the highlights of an article, each in its colour](https://raw.githubusercontent.com/DavidMoffatt-web/readmeliora-obsidian/main/docs/obsidian.png)
 
 **Beta.** You may find bugs. Suggestions and bug reports are welcome: open an issue on this repository or email [support@readmeliora.com](mailto:support@readmeliora.com).
 
@@ -42,7 +42,7 @@ Code in saved text is made harmless before it is written, so that a saved page d
 
 ## Install
 
-With [BRAT](https://github.com/TfTHacker/obsidian42-brat): choose **Add beta plugin** and give it this repository's address.
+From [its page in the Obsidian directory](https://community.obsidian.md/plugins/readmeliora), choose **Add to Obsidian**. Or, in Obsidian, open **Settings › Community plugins › Browse** and search for ReadMeliora.
 
 By hand: from the latest release on this repository, download `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/readmeliora/`, then turn the plugin on under **Settings › Community plugins**.
 
