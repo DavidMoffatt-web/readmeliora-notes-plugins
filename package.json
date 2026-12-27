@@ -1,6 +1,6 @@
 {
 	"name": "readmeliora-notes-plugins",
-	"version": "0.3.0",
+	"version": "0.3.1",
 	"description": "Sync your ReadMeliora highlights into Obsidian and Logseq.",
 	"private": true,
 	"type": "module",

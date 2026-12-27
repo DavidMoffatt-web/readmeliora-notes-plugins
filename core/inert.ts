@@ -50,8 +50,18 @@ const TAG = new RegExp(
  * without a scheme. `&` and `\` can spell a scheme's letters or its colon.
  */
 const LINK = /\](?=[(:][\s>]*(?![\s>]|<?\s*(?:https?|mailto):)<?\s*[^\s/?#()]*?[:&\\])/gi;
-/** The end of a scheme other than the web's: both apps can make a link of an address as it stands. */
-const SCHEME = /(?<=[a-z0-9+.-])(?<!(?<![a-z0-9+]|[a-z0-9+][.-])https?)(?=:\/\/)/gi;
+/** The web's own scheme, whole, at the end of a text. */
+const WEB_SCHEME = /(?:^|[^a-z0-9+.-]|(?:^|[^a-z0-9+])[.-])https?$/i;
+/**
+ * The text with `colon` for the colon of every scheme other than the web's: both apps can make a link of an
+ * address as it stands. Without lookbehind, as an iPhone before iOS 16.4 cannot load a plugin that has one.
+ */
+const breakSchemes = (text: string, colon: string): string =>
+	text.replace(/:\/\//g, (found, at: number) => {
+		// As far back as `https` and the two characters before it.
+		const before = text.slice(Math.max(0, at - 7), at);
+		return /[a-z0-9+.-]$/i.test(before) && !WEB_SCHEME.test(before) ? `${colon}//` : found;
+	});
 
 /** What counts at the start or end of a line: code fences, `=`, and in Logseq drawers. */
 function inertLine(app: App, line: string): string {
@@ -71,7 +81,7 @@ function inertLine(app: App, line: string): string {
 	if (rest.startsWith('=')) return start + ZWSP + rest;
 	if (app === 'obsidian') return line;
 	// A drawer, such as `:PROPERTIES:`. Logseq takes a zero-width space inside the colons as part of the name.
-	return line.replace(/(?<!\u200b):[^\s:]+:(?=[\s\x1a]*$)/, `${ZWSP}$&`);
+	return line.replace(/(^|[^\u200b])(:[^\s:]+:)(?=[\s\x1a]*$)/, `$1${ZWSP}$2`);
 }
 
 /** `text` with nothing in it that the app would run. The same when applied twice. */
@@ -81,11 +91,13 @@ export function inertText(app: App, text: string): string {
 		// The line ends are kept, at the odd places.
 		.map((part, i) => (i % 2 ? part : inertLine(app, part)))
 		.join('');
-	const safe = lines
-		// Tags, and Templater's `<%`, which it runs anywhere in a file.
-		.replace(TAG, `<${ZWSP}`)
-		.replace(LINK, `]${ZWSP}`)
-		.replace(SCHEME, ZWSP)
+	const safe = breakSchemes(
+		lines
+			// Tags, and Templater's `<%`, which it runs anywhere in a file.
+			.replace(TAG, `<${ZWSP}`)
+			.replace(LINK, `]${ZWSP}`),
+		`${ZWSP}:`
+	)
 		// Dataview's inline queries: it trims a code span or block and then looks for the prefix.
 		.replace(/\$(?==)/g, () => `$${ZWSP}`)
 		.replace(/`[\s>]*(?==)/g, `$&${ZWSP}`);
@@ -98,14 +110,13 @@ export function inertText(app: App, text: string): string {
 			.replace(/#(?=\+)/g, `#${ZWSP}`)
 			.replace(/\[(?=:)/g, `[${ZWSP}`)
 			// Logseq also starts a block partway along a line, after HTML or maths, so a fence anywhere counts.
-			.replace(/(?<![`~\u200b])(?:`{3,}|~{3,})(?=[^\S\r\n]*(\S{1,40}))/g, (run: string, word: string) =>
-				LANGUAGES.has(word.toLowerCase()) ? run : ZWSP + run
+			.replace(/(^|[^`~\u200b])(`{3,}|~{3,})(?=[^\S\r\n]*(\S{1,40}))/g, (all: string, before: string, run: string, word: string) =>
+				LANGUAGES.has(word.toLowerCase()) ? all : before + ZWSP + run
 			)
 	);
 }
 
 const encoded = (character: string) => `%${character.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`;
-const LATER_SCHEME = new RegExp(`${SCHEME.source}:`, 'gi');
 /** What stands before the colon of an address's scheme, or before what can spell one. */
 const OWN_SCHEME = /^[^/?#:&\\\u200b]*(?=[:&\\])/;
 
@@ -113,7 +124,7 @@ const OWN_SCHEME = /^[^/?#:&\\\u200b]*(?=[:&\\])/;
 function inertAddress(app: App, url: string): string {
 	const unsafe = app === 'logseq' ? /[<{}`\r\n]|\[(?=:)|@(?=@)|\$(?==)/g : /[<{}`\r\n]|\$(?==)/g;
 	const safe = url.replace(unsafe, encoded).replace(LINK, encoded);
-	if (/^https?:\/\//i.test(safe)) return inertText(app, safe.replace(LATER_SCHEME, '%3A'));
+	if (/^https?:\/\//i.test(safe)) return inertText(app, breakSchemes(safe, '%3A'));
 	return inertText(app, /^mailto:/i.test(safe) ? safe : safe.replace(OWN_SCHEME, `$&${ZWSP}`));
 }
 

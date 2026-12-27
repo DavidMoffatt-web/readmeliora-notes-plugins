@@ -2,6 +2,8 @@
 
 Syncs your [ReadMeliora](https://readmeliora.com) highlights, and if you like the articles themselves, into your graph. One way, from ReadMeliora to Logseq. Free; needs a free ReadMeliora account.
 
+![A page in Logseq with the highlights of an article and a note under one](https://raw.githubusercontent.com/DavidMoffatt-web/readmeliora-notes-plugins/main/docs/logseq.png)
+
 **Alpha.** We don't use Logseq ourselves, so tell us what works, what doesn't, and whether the layout makes sense in Logseq at all. Suggestions and bug reports are welcome at [support@readmeliora.com](mailto:support@readmeliora.com).
 
 **Network use:** the plugin connects to `readmeliora.com` to fetch your highlights and, if you turn it on, article text. Pictures are links to the original sites. Nothing from your graph is sent; only what pairing needs.

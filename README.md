@@ -2,6 +2,10 @@
 
 Two free plugins that sync your [ReadMeliora](https://readmeliora.com) highlights into your notes: one note (Obsidian) or page (Logseq) per article, with your highlights and notes in reading order, kept up to date as you read. They can also save the articles themselves, with their text. Sync goes one way, from ReadMeliora to your notes app.
 
+![A note in Obsidian with the highlights of an article, each in its colour](https://raw.githubusercontent.com/DavidMoffatt-web/readmeliora-notes-plugins/main/docs/obsidian.png)
+
+![A page in Logseq with the highlights of an article and a note under one](https://raw.githubusercontent.com/DavidMoffatt-web/readmeliora-notes-plugins/main/docs/logseq.png)
+
 ## Status
 
 - **Obsidian: beta.** You may find bugs.
@@ -13,6 +17,7 @@ Suggestions and bug reports are welcome for both: open an issue on this reposito
 
 - **You need a ReadMeliora account.** It is free, and so are both plugins.
 - **The plugins use the network.** They connect to `readmeliora.com` to fetch your highlights, labels, screenshot images and, if you turn it on, article text. Pictures in article text and cover pictures are links to the original sites, which your notes app loads from them. Nothing from your vault or graph is sent. The only thing sent from your side is what pairing needs (the pairing code and the vault or graph name), the unpair request, and the device key and sync position that come with each fetch.
+- What ReadMeliora keeps about your account is in its [privacy policy](https://readmeliora.com/privacy). The plugins themselves collect no usage data.
 - A paired vault or graph can only read. Revoke it at any time under **Settings › Apps & devices** in ReadMeliora.
 
 ## Code, tags and links in saved text
