@@ -13,7 +13,7 @@ Suggestions and bug reports are welcome for both: open an issue on this reposito
 
 - **You need a ReadMeliora account.** It is free, and so are both plugins.
 - **The plugins use the network.** They connect to `readmeliora.com` to fetch your highlights, labels, screenshot images and, if you turn it on, article text. Pictures in article text and cover pictures are links to the original sites, which your notes app loads from them. Nothing from your vault or graph is sent. The only thing sent from your side is what pairing needs (the pairing code and the vault or graph name), the unpair request, and the device key and sync position that come with each fetch.
-- A paired vault or graph can only read. Revoke it at any time under **Settings › Devices** in ReadMeliora.
+- A paired vault or graph can only read. Revoke it at any time under **Settings › Apps & devices** in ReadMeliora.
 
 ## Code, tags and links in saved text
 

@@ -149,7 +149,7 @@ export default class ReadMelioraPlugin extends Plugin {
 		return createClient(obsidianHttp, this.settings.server, this.settings.deviceKey);
 	}
 
-	/** Pairs this vault with a Pairing Code from Settings › Devices, then runs a first sync. */
+	/** Pairs this vault with a Pairing Code from Settings › Apps & devices, then runs a first sync. */
 	async pair(code: string): Promise<void> {
 		const name = `Obsidian: ${this.app.vault.getName()}`.slice(0, 60);
 		const { deviceKey, device } = await createClient(obsidianHttp, this.settings.server).pair(code, name, 'obsidian');

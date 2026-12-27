@@ -137,7 +137,7 @@ export function createSession(host: SyncHost) {
 			if (target && target.state().deviceKey !== key) {
 				// Unpaired or paired again meanwhile: nothing this run met is about the pairing there is now.
 			} else if (target && cause instanceof ApiError && cause.status === 401) {
-				// Revoked under Settings › Devices. The notes stay; pairing again picks them back up.
+				// Revoked under Settings › Apps & devices. The notes stay; pairing again picks them back up.
 				disconnected = true;
 				await target.forget();
 				host.say(`this ${place} was disconnected. Pair it again in the plugin settings to keep syncing.`, 'warning');

@@ -6,7 +6,7 @@ import type { Progress } from './sync.ts';
 export interface SyncState extends Progress {
 	/** Device Key from pairing; empty when not connected. */
 	deviceKey: string;
-	/** The name shown under Settings › Devices in ReadMeliora. */
+	/** The name shown under Settings › Apps & devices in ReadMeliora. */
 	deviceName: string;
 	/** When the last sync finished (ISO time); empty before the first sync. */
 	lastSyncAt: string;
