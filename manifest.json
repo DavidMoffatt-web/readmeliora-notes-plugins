@@ -1,9 +1,9 @@
 {
 	"id": "readmeliora",
 	"name": "ReadMeliora",
-	"version": "0.3.3",
+	"version": "0.3.4",
 	"minAppVersion": "1.6.6",
-	"description": "Sync your ReadMeliora highlights and articles into your vault. In beta.",
+	"description": "Sync your highlights and articles from ReadMeliora, a read-later app, into your vault. Needs a free ReadMeliora account. In beta.",
 	"author": "David Moffatt",
 	"authorUrl": "https://readmeliora.com",
 	"isDesktopOnly": false

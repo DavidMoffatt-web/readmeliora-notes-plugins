@@ -1,6 +1,6 @@
 {
 	"name": "readmeliora-obsidian",
-	"version": "0.3.3",
+	"version": "0.3.4",
 	"description": "Sync your ReadMeliora highlights and articles into Obsidian.",
 	"private": true,
 	"type": "module",

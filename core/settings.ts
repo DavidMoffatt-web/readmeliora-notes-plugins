@@ -79,3 +79,9 @@ export function readFailed(value: unknown): FailedNote[] {
 
 /** The page that gives a pairing code, opened from the plugin. ReadMeliora asks for a log in first if it has to. */
 export const pairingPage = (server: string, app: 'obsidian' | 'logseq'): string => `${server}/app/settings/devices?pair=${app}`;
+
+/** The page that makes a ReadMeliora account, opened from the plugin. */
+export const signUpPage = (server: string): string => `${server}/signup`;
+
+/** For people who find the plugin before they know ReadMeliora. */
+export const ACCOUNT_NEEDED = 'ReadMeliora is a separate read-later app, and this plugin syncs what you save and highlight there. You need an account, which is free.';

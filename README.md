@@ -1,6 +1,6 @@
 # ReadMeliora for Obsidian
 
-A free plugin that syncs your [ReadMeliora](https://readmeliora.com) highlights into your vault: one note per article, with your highlights and notes in reading order, kept up to date as you read. It can also save the articles themselves, with their text. Sync goes one way, from ReadMeliora to Obsidian.
+A free plugin for [ReadMeliora](https://readmeliora.com), a read-later app. It needs a ReadMeliora account, which is free too: [create one](https://readmeliora.com/signup). It syncs your highlights into your vault: one note per article, with your highlights and notes in reading order, kept up to date as you read. It can also save the articles themselves, with their text. Sync goes one way, from ReadMeliora to Obsidian.
 
 ![A note in Obsidian with the highlights of an article, each in its colour](https://raw.githubusercontent.com/DavidMoffatt-web/readmeliora-obsidian/main/docs/obsidian.png)
 
@@ -46,7 +46,7 @@ From [its page in the Obsidian directory](https://community.obsidian.md/plugins/
 
 By hand: from the latest release on this repository, download `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/readmeliora/`, then turn the plugin on under **Settings › Community plugins**.
 
-Then, in the plugin's settings, choose **Get a code**. ReadMeliora opens in your browser: get a pairing code there, enter it in the plugin and choose **Pair**.
+Then, in the plugin's settings, choose **Create account** if you have none yet, and **Get a code**. ReadMeliora opens in your browser: get a pairing code there, enter it in the plugin and choose **Pair**.
 
 Works on desktop and mobile. Each highlight is a callout in its colour. The plugin only rewrites the section between `%% readmeliora:start %%` and `%% readmeliora:end %%`; what you write around it stays yours. If you have written inside a Library note's section and a newer text arrives, your version is kept below it.
 

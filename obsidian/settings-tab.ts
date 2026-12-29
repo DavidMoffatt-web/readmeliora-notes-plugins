@@ -1,7 +1,7 @@
 import { App, Notice, PluginSettingTab, Setting, normalizePath, requireApiVersion, type SettingDefinitionItem } from 'obsidian';
 import { labelList } from '../core/filters.ts';
 import { cleanFolder } from '../core/naming.ts';
-import { DEFAULT_SERVER, FEEDBACK_EMAIL, SYNC_INTERVALS, cleanServer, pairingPage } from '../core/settings.ts';
+import { ACCOUNT_NEEDED, DEFAULT_SERVER, FEEDBACK_EMAIL, SYNC_INTERVALS, cleanServer, pairingPage, signUpPage } from '../core/settings.ts';
 import { DEFAULT_HEADER_TEMPLATE, DEFAULT_NAME_TEMPLATE, OBSIDIAN_HIGHLIGHT_TEMPLATE } from '../core/templates.ts';
 import type ReadMelioraPlugin from './main.ts';
 
@@ -88,12 +88,25 @@ export class ReadMelioraSettingTab extends PluginSettingTab {
 	private pairing(): Row[] {
 		const settings = this.plugin.settings;
 		let code = '';
+		const account: Row = {
+			name: 'ReadMeliora account',
+			desc: ACCOUNT_NEEDED,
+			render: (setting) =>
+				void setting.addButton((button) =>
+					button
+						.setButtonText('Create account')
+						.setCta()
+						.onClick(() => window.open(signUpPage(settings.server)))
+				)
+		};
 		return [
+			// A vault that was connected before has one.
+			...(this.plugin.disconnected ? [] : [account]),
 			{
 				name: 'Connection',
 				desc: this.plugin.disconnected
 					? 'This vault was disconnected in ReadMeliora. Your notes are still here. Get a new code and pair again to keep them syncing.'
-					: 'Not connected. Choose Get a code to open ReadMeliora in your browser, then enter the code here.',
+					: 'Not connected. Once you have an account, choose Get a code to open ReadMeliora in your browser, then enter the code here.',
 				render: (setting) =>
 					void setting
 						// Read when pressed, so it follows the address below.

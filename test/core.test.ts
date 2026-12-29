@@ -4,7 +4,7 @@ import { ApiError, TIMEOUT_MS, createClient, type HttpRequest, type HttpResponse
 import { labelList, matchesFilter } from '../core/filters.ts';
 import { cleanFolder, fileNameFor, placeName } from '../core/naming.ts';
 import { parseSyncPage } from '../core/parse.ts';
-import { cleanServer, packPendingText, packTexts, pairingPage, readPendingText, readTexts, templateSetting } from '../core/settings.ts';
+import { cleanServer, packPendingText, packTexts, pairingPage, readPendingText, readTexts, signUpPage, templateSetting } from '../core/settings.ts';
 import { waitFor } from '../core/ready.ts';
 import { readSettings, storedSettings } from '../obsidian/settings.ts';
 import { dailyLine, failureLine, summary } from '../core/summary.ts';
@@ -162,6 +162,7 @@ test('client errors carry the status and message, and the key stays on the serve
 	await assert.rejects(refused.download('@evil.example/x'), /not on ReadMeliora/);
 	assert.equal(cleanServer(' https://x// '), 'https://x');
 	assert.equal(pairingPage(cleanServer('https://x/'), 'logseq'), 'https://x/app/settings/devices?pair=logseq');
+	assert.equal(signUpPage(cleanServer('https://x/')), 'https://x/signup');
 });
 
 const result = { off: false, created: 1, updated: 1, highlights: 2, links: ['A', 'B', 'A'], found: true, failed: 0, newFailures: 0, failure: '', waiting: 0 };

@@ -147,7 +147,7 @@ test('a revoked key forgets the pairing and says so once', async () => {
 	await session.sync({ quiet: true });
 	assert.equal(fake.said.length, 1);
 	await session.sync({ quiet: false });
-	assert.deepEqual(fake.said.at(-1), ['connect this graph in the plugin settings first.', 'warning']);
+	assert.deepEqual(fake.said.at(-1), ['connect this graph to your ReadMeliora account in the plugin settings first. An account is free.', 'warning']);
 	assert.equal(fake.asked.length, 1);
 
 	fake.onFeed = async () => {};

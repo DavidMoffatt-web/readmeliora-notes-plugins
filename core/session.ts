@@ -54,7 +54,7 @@ export interface SyncHost {
 	target(): SyncTarget | null | Promise<SyncTarget | null>;
 }
 
-export const connectFirst = (place: Words['place']): string => `connect this ${place} in the plugin settings first.`;
+export const connectFirst = (place: Words['place']): string => `connect this ${place} to your ReadMeliora account in the plugin settings first. An account is free.`;
 
 export function createSession(host: SyncHost) {
 	const { place, note, daily } = host.words;

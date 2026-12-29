@@ -105,6 +105,28 @@ async function open(path, shot) {
 }
 const ran = () => page.evaluate(() => Object.keys(window.RAN ?? {}));
 
+// Before pairing: the way to an account, for people who find the plugin first.
+await page.evaluate(() => {
+	app.setting.open();
+	app.setting.openTabById('readmeliora');
+});
+await wait(1500);
+const opened = await page.evaluate(() => {
+	const rows = [...app.plugins.plugins.readmeliora.settingTab.containerEl.querySelectorAll('.setting-item')].slice(0, 2);
+	const real = window.open;
+	const urls = [];
+	window.open = (url) => void urls.push(url);
+	for (const row of rows) row.querySelector('button').click();
+	window.open = real;
+	return [...rows.map((row) => row.querySelector('.setting-item-name').textContent), ...urls].join();
+});
+check(
+	'an unpaired vault offers Create account, then Get a code',
+	opened === `ReadMeliora account,Connection,${server.url}/signup,${server.url}/app/settings/devices?pair=obsidian`,
+	opened
+);
+await page.evaluate(() => app.setting.close());
+
 await synced(async () => {
 	await app.plugins.plugins.readmeliora.pair('ABCD1234');
 });
