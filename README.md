@@ -97,6 +97,8 @@ Needs Node 22.18 or later.
 ```sh
 npm install
 npm test          # tests
+npm run lint      # refuses code that broke before (test/lint/, eslint.config.mjs)
+npm run lint:prune # after you fix some of the old ones that eslint-suppressions.json counts
 npm run build     # type-checks and builds main.js
 npm run dev       # rebuilds on change
 npm run test:obsidian   # the plugin in the real Obsidian

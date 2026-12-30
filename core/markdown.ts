@@ -99,7 +99,7 @@ export function changedHighlights(before: string, after: string): number {
 export function replaceSection(content: string, section: string): string {
 	const at = findSection(content);
 	if (!at && sectionBroken(content)) return content;
-	if (!at) return content.trim() ? `${content.replace(/\s*$/, '')}\n\n${section}\n` : `${section}\n`;
+	if (!at) return content.trim() ? `${content.trimEnd()}\n\n${section}\n` : `${section}\n`;
 	return content.slice(0, at.start) + section + content.slice(at.end);
 }
 

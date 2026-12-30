@@ -1,0 +1,37 @@
+{
+  "core/inert.ts": {
+    "regexp/no-super-linear-backtracking": {
+      "count": 1
+    }
+  },
+  "core/library.ts": {
+    "regexp/no-super-linear-move": {
+      "count": 1
+    }
+  },
+  "core/ready.ts": {
+    "prefer-const": {
+      "count": 1
+    }
+  },
+  "core/settings.ts": {
+    "regexp/no-super-linear-move": {
+      "count": 1
+    }
+  },
+  "core/templates.ts": {
+    "@typescript-eslint/no-base-to-string": {
+      "count": 3
+    }
+  },
+  "obsidian/daily-note.ts": {
+    "regexp/no-super-linear-backtracking": {
+      "count": 1
+    }
+  },
+  "obsidian/vault-sync.ts": {
+    "@typescript-eslint/no-base-to-string": {
+      "count": 1
+    }
+  }
+}

@@ -1,0 +1,31 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - id: install
+        run: npm ci
+      # Each one runs even when an earlier one failed, so one run shows every problem.
+      - run: npm test
+      - run: npm run lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+      - run: npm run build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+      - run: npm audit --omit=dev --audit-level=high
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}

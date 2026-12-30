@@ -355,7 +355,8 @@ export class VaultWriter implements NoteWriter {
 			}
 			try {
 				const { bytes, type } = await this.client.download(highlight.image);
-				const extension = IMAGE_TYPES[type.split(';')[0].trim()] ?? 'png';
+				const kind = type.split(';')[0].trim();
+				const extension = Object.hasOwn(IMAGE_TYPES, kind) ? IMAGE_TYPES[kind] : 'png';
 				this.check();
 				const path = await this.app.fileManager.getAvailablePathForAttachment(`${IMAGE_PREFIX}${highlight.id}.${extension}`, notePath);
 				const file = await this.app.vault.createBinary(path, bytes);
